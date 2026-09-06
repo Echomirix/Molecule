@@ -6,13 +6,16 @@ namespace SClient.Services;
 /// <summary>
 /// 播放器状态机(方案 §8.2,核心):
 ///  - 上课中(或课间未确认):静默收队
-///  - 确认下课 → 缓冲(距时间表下课点 <1min→1min,超1min→10s)
+///  - 确认下课 → 缓冲(距时间表下课点 <30s→缓冲到"下课点+30s",超30s→10s)
 ///  - 缓冲结束且剩余课间 >3min → 逐条播放(画面 ≥8s + 间隔 4s,每条播放前检查剩余)
 ///  - 放学:确认下课 + 缓冲后自动播完,无 3min 限制
 ///  - 播放中撤销 → 立即停止
 /// </summary>
 public class PlayerStateMachine
 {
+    /// <summary>确认下课缓冲基准时长(课间短,缓冲不宜过长以免剩余不足 3min)</summary>
+    private static readonly TimeSpan BufferBase = TimeSpan.FromSeconds(30);
+
     private readonly ServerClient _server;
     private readonly ClassIslandIpc _ipc;
     private readonly TtsService _tts;
@@ -114,7 +117,7 @@ public class PlayerStateMachine
 
     private void OnAfterSchool()
     {
-        // 放学事件:仍需确认下课(1 分钟缓冲防拖堂),确认后自动播完
+        // 放学事件:仍需确认下课(缓冲防拖堂),确认后自动播完
         if (!_dismissConfirmed)
         {
             SetStatus("放学(待确认下课)");
@@ -133,29 +136,30 @@ public class PlayerStateMachine
     }
 
     /// <summary>
-    /// 计算缓冲时长(方案 §8.2):确认下课距时间表下课点 <1min → 缓冲到"下课点+1min";
-    /// 已超 1min(拖堂)→ 缓冲 10s。
+    /// 计算缓冲时长:
+    ///  - 无 ClassIsland(纯手动模式):返回 0,点"确认下课"即直接播放(老师手动确认本身就是下课信号,无需缓冲);
+    ///  - 有 CI:确认下课距时间表下课点 &lt; 30s → 缓冲到"下课点+30s";已超 30s(拖堂)→ 缓冲 10s。
     /// 下课点 = CurrentTimeLayoutItem.StartSecond(当前课间/放学时间项的开始时刻)。
     /// </summary>
     private double ComputeBufferSeconds()
     {
         var item = _ipc.CurrentTimeLayoutItem;
-        if (item != null)
+        if (item == null)
         {
-            var dismissPoint = item.StartSecond;
-            var now = DateTime.Now;
-            var elapsedSinceDismiss = now - dismissPoint;
-            // 距下课点已过 >=1min(拖堂):缓冲 10s
-            if (elapsedSinceDismiss >= TimeSpan.FromMinutes(1))
-            {
-                return 10.0;
-            }
-            // 否则缓冲到下课点后 1min(剩余缓冲 = 1min - 已过时间)
-            var remaining = TimeSpan.FromMinutes(1) - elapsedSinceDismiss;
-            return Math.Max(0, remaining.TotalSeconds);
+            // 无 ClassIsland:纯手动,直接播放
+            return 0;
         }
-        // 无时间项(ClassIsland 未提供):保守缓冲 1min
-        return 60.0;
+        var dismissPoint = item.StartSecond;
+        var now = DateTime.Now;
+        var elapsedSinceDismiss = now - dismissPoint;
+        // 距下课点已过 >= 30s(拖堂):缓冲 10s
+        if (elapsedSinceDismiss >= BufferBase)
+        {
+            return 10.0;
+        }
+        // 否则缓冲到下课点后 30s(剩余缓冲 = 30s - 已过时间)
+        var remaining = BufferBase - elapsedSinceDismiss;
+        return Math.Max(0, remaining.TotalSeconds);
     }
 
     private async Task BufferAndReleaseAsync(double seconds)

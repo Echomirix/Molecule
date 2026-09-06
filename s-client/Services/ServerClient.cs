@@ -1,0 +1,159 @@
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using SClient.Models;
+
+namespace SClient.Services;
+
+/// <summary>
+/// S 端与中心服务器的 WebSocket 连接:
+///  - 连接 ws://host/ws?classid=xxx
+///  - 接收 call.created(新呼叫)、call.cancel(撤销)、queue.sync(补播)
+///  - 上报 call.playing / call.played
+/// </summary>
+public class ServerClient
+{
+    private ClientWebSocket? _ws;
+    private CancellationTokenSource? _cts;
+    private readonly AppSettings _settings;
+
+    public event Action<CallItem>? OnCallCreated;
+    public event Action<CallItem>? OnCallCancel;
+    public event Action<List<CallItem>>? OnQueueSync;
+    public event Action<bool>? OnConnectionChanged;
+
+    public bool IsConnected => _ws?.State == WebSocketState.Open;
+
+    public ServerClient(AppSettings settings)
+    {
+        _settings = settings;
+    }
+
+    private string WsUrl => $"{_settings.ServerUrl}?classid={_settings.Classid}";
+
+    public async Task StartAsync()
+    {
+        _cts = new CancellationTokenSource();
+        await ConnectLoopAsync(_cts.Token);
+    }
+
+    private async Task ConnectLoopAsync(CancellationToken token)
+    {
+        var retryDelay = TimeSpan.FromSeconds(1);
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                _ws = new ClientWebSocket();
+                await _ws.ConnectAsync(new Uri(WsUrl), token);
+                OnConnectionChanged?.Invoke(true);
+                retryDelay = TimeSpan.FromSeconds(1);
+                await ReceiveLoopAsync(_ws, token);
+            }
+            catch when (!token.IsCancellationRequested)
+            {
+                OnConnectionChanged?.Invoke(false);
+                // 指数退避重连
+                await Task.Delay(retryDelay, token).ContinueWith(_ => { });
+                retryDelay = TimeSpan.FromSeconds(Math.Min(retryDelay.TotalSeconds * 2, 30));
+            }
+        }
+    }
+
+    private async Task ReceiveLoopAsync(ClientWebSocket ws, CancellationToken token)
+    {
+        var buffer = new byte[64 * 1024];
+        var sb = new StringBuilder();
+        while (ws.State == WebSocketState.Open && !token.IsCancellationRequested)
+        {
+            sb.Clear();
+            WebSocketReceiveResult result;
+            do
+            {
+                result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), token);
+                if (result.MessageType == WebSocketMessageType.Close) return;
+                sb.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+            } while (!result.EndOfMessage);
+
+            HandleMessage(sb.ToString());
+        }
+    }
+
+    private void HandleMessage(string text)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            var root = doc.RootElement;
+            var type = root.GetProperty("type").GetString();
+
+            switch (type)
+            {
+                case "call.created":
+                {
+                    var call = DeserializeCall(root.GetProperty("call"));
+                    if (call != null) OnCallCreated?.Invoke(call);
+                    break;
+                }
+                case "call.cancel":
+                {
+                    var call = DeserializeCall(root.GetProperty("call"));
+                    if (call != null) OnCallCancel?.Invoke(call);
+                    break;
+                }
+                case "queue.sync":
+                {
+                    var list = new List<CallItem>();
+                    if (root.TryGetProperty("calls", out var arr))
+                    {
+                        foreach (var el in arr.EnumerateArray())
+                        {
+                            var c = DeserializeCall(el);
+                            if (c != null) list.Add(c);
+                        }
+                    }
+                    OnQueueSync?.Invoke(list);
+                    break;
+                }
+            }
+        }
+        catch { /* 忽略无法解析的消息 */ }
+    }
+
+    private static CallItem? DeserializeCall(JsonElement el)
+    {
+        try
+        {
+            return new CallItem
+            {
+                Id = el.TryGetProperty("id", out var id) ? id.ToString() : "",
+                Classid = el.TryGetProperty("classid", out var cid) ? cid.GetString() ?? "" : "",
+                TeacherId = el.TryGetProperty("teacher_id", out var tid) && tid.ValueKind != JsonValueKind.Null ? tid.GetString() : null,
+                StudentName = el.TryGetProperty("student_name", out var sn) ? sn.GetString() ?? "" : "",
+                Reason = el.TryGetProperty("reason", out var r) ? r.GetString() ?? "" : "",
+                Location = el.TryGetProperty("location", out var loc) ? loc.GetString() ?? "办公室" : "办公室",
+                TeacherName = el.TryGetProperty("teacher_name", out var tn) ? tn.GetString() ?? "" : "",
+                Status = el.TryGetProperty("status", out var st) ? st.GetString() ?? "queued" : "queued",
+                CreatedAt = el.TryGetProperty("created_at", out var ca) ? ca.ToString() : null,
+            };
+        }
+        catch { return null; }
+    }
+
+    private async Task SendAsync(object payload)
+    {
+        if (_ws?.State != WebSocketState.Open) return;
+        var json = JsonSerializer.Serialize(payload);
+        var bytes = Encoding.UTF8.GetBytes(json);
+        await _ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None);
+    }
+
+    public Task ReportPlaying(string callId) => SendAsync(new { type = "call.playing", call_id = callId });
+    public Task ReportPlayed(string callId) => SendAsync(new { type = "call.played", call_id = callId });
+
+    public void Stop()
+    {
+        _cts?.Cancel();
+        try { _ws?.Dispose(); } catch { }
+    }
+}

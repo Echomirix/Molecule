@@ -1,47 +1,63 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="SClient.Views.FullscreenPlayer"
-        WindowState="Maximized"
+        WindowState="Normal"
         SystemDecorations="None"
         Topmost="True"
         ShowInTaskbar="False"
-        Background="#0A84FF">
+        TransparencyLevelHint="Transparent"
+        Background="Transparent">
   <Grid>
-    <!-- 渐变背景 -->
-    <Grid.Background>
-      <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#0A84FF" Offset="0" />
-        <GradientStop Color="#0060DF" Offset="1" />
-      </LinearGradientBrush>
-    </Grid.Background>
+    <!-- 涟漪圆(Canvas 定位,圆心对准磁吸盘点,缩放扩散) -->
+    <Canvas x:Name="RippleCanvas" IsHitTestVisible="False">
+      <Ellipse x:Name="Ripple"
+               Fill="#D90A84FF"
+               Stroke="#33000000"
+               StrokeThickness="0"
+               RenderTransformOrigin="0.5,0.5">
+        <Ellipse.RenderTransform>
+          <ScaleTransform ScaleX="0" ScaleY="0" />
+        </Ellipse.RenderTransform>
+      </Ellipse>
+    </Canvas>
 
-    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="24">
-      <!-- 提示图标 -->
-      <Border Width="72" Height="72" CornerRadius="36" Background="#30FFFFFF"
-              HorizontalAlignment="Center">
-        <TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="32"
-                   Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-      </Border>
+    <!-- 内容层(半透明蓝底 + 文字,随涟漪淡入) -->
+    <Grid x:Name="ContentLayer" Opacity="0">
+      <Grid.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+          <GradientStop Color="#CC0A84FF" Offset="0" />
+          <GradientStop Color="#CC0060DF" Offset="1" />
+        </LinearGradientBrush>
+      </Grid.Background>
 
-      <!-- 学生姓名(最大字号) -->
-      <TextBlock x:Name="StudentText" Text="" FontSize="120" FontWeight="Bold"
-                 Foreground="White" HorizontalAlignment="Center" />
+      <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="24">
+        <!-- 提示图标 -->
+        <Border Width="72" Height="72" CornerRadius="36" Background="#30FFFFFF"
+                HorizontalAlignment="Center">
+          <TextBlock Text="&#xE7ED;" FontFamily="Segoe MDL2 Assets" FontSize="32"
+                     Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
 
-      <!-- 地点 -->
-      <TextBlock x:Name="LocationText" Text="" FontSize="48" Foreground="#E6FFFFFF"
-                 HorizontalAlignment="Center" />
+        <!-- 学生姓名(最大字号) -->
+        <TextBlock x:Name="StudentText" Text="" FontSize="120" FontWeight="Bold"
+                   Foreground="White" HorizontalAlignment="Center" />
 
-      <!-- 原因(有则显示) -->
-      <TextBlock x:Name="ReasonText" Text="" FontSize="32" Foreground="#CCFFFFFF"
-                 HorizontalAlignment="Center" />
+        <!-- 地点 -->
+        <TextBlock x:Name="LocationText" Text="" FontSize="48" Foreground="#E6FFFFFF"
+                   HorizontalAlignment="Center" />
 
-      <!-- 呼叫老师 -->
-      <TextBlock x:Name="TeacherText" Text="" FontSize="30" Foreground="#CCFFFFFF"
-                 HorizontalAlignment="Center" />
+        <!-- 原因(有则显示) -->
+        <TextBlock x:Name="ReasonText" Text="" FontSize="32" Foreground="#CCFFFFFF"
+                   HorizontalAlignment="Center" />
 
-      <!-- 当前时间 -->
-      <TextBlock x:Name="ClockText" Text="" FontSize="22" Foreground="#99FFFFFF"
-                 HorizontalAlignment="Center" Margin="0,16,0,0" />
-    </StackPanel>
+        <!-- 呼叫老师 -->
+        <TextBlock x:Name="TeacherText" Text="" FontSize="30" Foreground="#CCFFFFFF"
+                   HorizontalAlignment="Center" />
+
+        <!-- 当前时间 -->
+        <TextBlock x:Name="ClockText" Text="" FontSize="22" Foreground="#99FFFFFF"
+                   HorizontalAlignment="Center" Margin="0,16,0,0" />
+      </StackPanel>
+    </Grid>
   </Grid>
 </Window>

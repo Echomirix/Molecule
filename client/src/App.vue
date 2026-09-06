@@ -1,10 +1,114 @@
 <script setup lang="ts">
-// C 端占位(后续替换为完整四页实现)
+import { ref, onMounted } from 'vue';
+import { isBound } from './lib/store';
+import ToastHost from './components/ToastHost.vue';
+import BindPage from './pages/BindPage.vue';
+import CallPage from './pages/CallPage.vue';
+import QueuePage from './pages/QueuePage.vue';
+import HistoryPage from './pages/HistoryPage.vue';
+import SettingsPage from './pages/SettingsPage.vue';
+
+type Tab = 'call' | 'queue' | 'history' | 'settings';
+
+const bound = ref(false);
+const tab = ref<Tab>('call');
+
+onMounted(() => {
+  bound.value = isBound.value;
+  // 注册 service worker
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+});
+
+function onBound() {
+  bound.value = true;
+  tab.value = 'call';
+}
+
+const tabs: { key: Tab; label: string; icon: string }[] = [
+  { key: 'call', label: '呼叫', icon: 'fa-bullhorn' },
+  { key: 'queue', label: '队列', icon: 'fa-list-ol' },
+  { key: 'history', label: '历史', icon: 'fa-clock-rotate-left' },
+  { key: 'settings', label: '设置', icon: 'fa-gear' },
+];
 </script>
 
 <template>
-  <div style="padding: 24px">
-    <h1 class="display">教室呼叫</h1>
-    <p class="caption" style="margin-top: 8px">构建验证占位</p>
+  <div v-if="!bound" class="bind-wrap">
+    <BindPage @bound="onBound" />
   </div>
+
+  <div v-else class="app">
+    <main class="page">
+      <Transition name="page" mode="out-in">
+        <CallPage v-if="tab === 'call'" key="call" />
+        <QueuePage v-else-if="tab === 'queue'" key="queue" />
+        <HistoryPage v-else-if="tab === 'history'" key="history" />
+        <SettingsPage v-else key="settings" />
+      </Transition>
+    </main>
+
+    <nav class="tabbar material">
+      <button
+        v-for="t in tabs" :key="t.key"
+        class="tab" :class="{ active: tab === t.key }"
+        @click="tab = t.key"
+      >
+        <i :class="`fa-solid ${t.icon}`" />
+        <span>{{ t.label }}</span>
+      </button>
+    </nav>
+  </div>
+
+  <ToastHost />
 </template>
+
+<style scoped>
+.bind-wrap { min-height: 100%; }
+.app {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.page {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 16px;
+}
+.tabbar {
+  display: flex;
+  flex-shrink: 0;
+  height: calc(50px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--separator);
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+}
+.tab {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  font-size: 10px;
+  color: var(--text-tertiary);
+  transition: color 120ms ease-out;
+}
+.tab i { font-size: 22px; }
+.tab.active { color: var(--blue); }
+.tab:active { transform: scale(0.92); }
+
+/* 页面切换:淡入 + 轻微上移 */
+.page-enter-active, .page-leave-active { transition: opacity 160ms ease, transform 160ms var(--spring-damped); }
+.page-enter-from { opacity: 0; transform: translateY(6px); }
+.page-leave-to { opacity: 0; transform: translateY(-4px); }
+
+@media (min-width: 720px) {
+  .app { max-width: 480px; margin: 0 auto; box-shadow: 0 0 40px rgba(0,0,0,0.08); }
+  .tabbar { max-width: 480px; margin: 0 auto; }
+}
+</style>

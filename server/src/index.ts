@@ -89,7 +89,7 @@ async function start(): Promise<void> {
     }).catch((err) => console.error('[cron] 历史清理失败:', err));
   }, 60 * 60_000);
 
-  server.listen(config.port, () => {
+  server.listen(config.port, '0.0.0.0', () => {
     console.log(`[server] 教室呼叫系统服务器已启动: http://0.0.0.0:${config.port}`);
     console.log(`[server] 历史保留 ${HISTORY_RETENTION_DAYS} 天`);
   });

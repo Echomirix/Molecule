@@ -1,0 +1,132 @@
+<script setup lang="ts">
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
+import { api } from '../lib/api';
+import { store, currentClassroom } from '../lib/store';
+import { toast } from '../lib/toast';
+import { connectWs, onWsMessage } from '../lib/ws';
+
+interface Call {
+  id: string;
+  student_name: string;
+  reason: string;
+  location: string;
+  teacher_name: string;
+  teacher_id: string | null;
+  status: string;
+  created_at: string;
+}
+
+const items = ref<Call[]>([]);
+const loading = ref(true);
+
+const statusText: Record<string, string> = {
+  pending: '反悔中', queued: '待播', playing: '播放中',
+};
+
+async function load() {
+  const cid = currentClassroom.value?.classid;
+  if (!cid) return;
+  try {
+    const r = await api<{ items: Call[] }>(`/api/calls/queue?classid=${cid}`, { kind: 'teacher' });
+    items.value = r.items;
+  } catch (e: any) {
+    toast(e.message ?? '加载失败', 'error');
+  } finally {
+    loading.value = false;
+  }
+}
+
+function isMine(c: Call): boolean {
+  return c.teacher_id === store.teacher?.teacher_id;
+}
+
+async function cancel(c: Call) {
+  try {
+    await api(`/api/calls/${c.id}`, { method: 'DELETE', kind: 'teacher' });
+    toast('已撤销', 'info');
+    load();
+  } catch (e: any) {
+    toast(e.message ?? '撤销失败', 'error');
+  }
+}
+
+function fmt(t: string) {
+  return new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+}
+
+const off = onWsMessage((msg) => {
+  if (msg.type === 'queue.updated') load();
+});
+
+onMounted(() => {
+  load();
+  connectWs();
+});
+onBeforeUnmount(() => off());
+watch(() => currentClassroom.value?.classid, () => { loading.value = true; load(); });
+
+const hasPending = computed(() => items.value.some((i) => i.status === 'pending'));
+</script>
+
+<template>
+  <div class="queue-page">
+    <div class="page-head">
+      <h1 class="title">呼叫队列</h1>
+      <p class="caption">{{ currentClassroom?.name || '' }} · 尚未播报的呼叫</p>
+    </div>
+
+    <div v-if="loading" class="empty">加载中…</div>
+    <div v-else-if="items.length === 0" class="empty">
+      <i class="fa-solid fa-inbox empty-icon" />
+      <p>队列为空</p>
+    </div>
+    <div v-else class="list">
+      <div v-for="c in items" :key="c.id" class="card item">
+        <div class="item-main">
+          <div class="item-head">
+            <span class="item-name">{{ c.student_name }}</span>
+            <span class="badge" :class="`st-${c.status}`">{{ statusText[c.status] || c.status }}</span>
+          </div>
+          <div class="item-meta">
+            <i class="fa-solid fa-location-dot" /> {{ c.location }}
+            <template v-if="c.reason"> · {{ c.reason }}</template>
+          </div>
+          <div class="item-foot">
+            <span class="caption">{{ c.teacher_name }} · {{ fmt(c.created_at) }}</span>
+          </div>
+        </div>
+        <button v-if="isMine(c) && c.status !== 'pending'" class="cancel-btn" @click="cancel(c)">
+          撤销
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.queue-page { padding: 0 16px; }
+.page-head { padding: 20px 0 12px; }
+.page-head .title { margin-bottom: 2px; }
+.list { display: flex; flex-direction: column; gap: 12px; }
+.item { display: flex; align-items: center; padding: 14px 16px; gap: 12px; }
+.item-main { flex: 1; min-width: 0; }
+.item-head { display: flex; align-items: center; gap: 10px; }
+.item-name { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
+.item-meta { font-size: 14px; color: var(--text-secondary); margin-top: 2px; }
+.item-foot { margin-top: 6px; }
+.badge { font-size: 11px; padding: 2px 10px; border-radius: 999px; background: var(--fill); color: var(--text-secondary); }
+.st-queued { background: rgba(10,132,255,0.12); color: var(--blue); }
+.st-playing { background: rgba(255,149,0,0.14); color: var(--orange); }
+.st-pending { background: rgba(142,142,147,0.16); color: var(--text-secondary); }
+.cancel-btn {
+  flex-shrink: 0;
+  background: rgba(255,59,48,0.1);
+  color: var(--red);
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 999px;
+}
+.cancel-btn:active { transform: scale(0.94); }
+.empty { text-align: center; color: var(--text-tertiary); padding: 60px 0; }
+.empty-icon { font-size: 44px; color: var(--gray-4); margin-bottom: 12px; display: block; }
+</style>

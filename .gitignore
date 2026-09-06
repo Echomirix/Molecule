@@ -30,6 +30,7 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
+.codewhale/
 
 # 日志
 logs/

@@ -13,8 +13,8 @@
 
 ```
 server/          Node.js 服务器(ws + express + pg + TypeScript)
-client/          C 端 Vue 3 + Vite PWA(待实现)
-s-client/        S 端 .NET 8 + Avalonia(待实现)
+client/          C 端 + 电教后台(Vue 3 + Vite,多入口)
+s-client/        S 端(.NET 8 + Avalonia)
 docs/            方案与使用指南
 ```
 
@@ -32,12 +32,43 @@ npm test                    # 单元测试
 
 > 注:若本地无 PostgreSQL,先用 `psql -c "CREATE DATABASE callsystem"` 建库。
 
+## 前端开发(C 端 + 电教后台)
+
+```bash
+cd client
+npm install --ignore-scripts
+npm run build               # 产物输出到 server/public
+# 开发模式:npm run dev(代理 /api 与 /ws 到 127.0.0.1:3000)
+```
+
+前端有两个入口(同一 Vite 项目):
+
+- `index.html` → C 端 PWA(`/`)
+- `admin.html` → 电教后台(`/admin`)
+
+## S 端(教室播放器)构建
+
+```bash
+cd s-client
+dotnet build                       # 调试构建
+dotnet publish -c Release -r win-x64 -p:PublishSingleFile=true --self-contained true
+# 产物在 bin/Release/net8.0-windows/win-x64/publish/,单文件 exe
+```
+
+S 端依赖:
+
+- **ClassIsland** 运行中(通过官方 IPC 命名管道获取课表状态,未运行时每 5 秒轮询重连)
+- Windows 自带中文语音包(edge-tts 失败时 SAPI 降级)
+- 首次启动自动生成 `classid`,存 `%AppData%/ClassCallDisplay/settings.json`
+
 ## 部署(Docker)
 
 ```bash
 cp .env.example .env        # 填 DATABASE_URL / 密码
 docker compose up -d --build
 ```
+
+`Dockerfile` 为多阶段构建:先构建前端(client→static),再构建服务器,最终镜像同时托管 API 与静态页面。
 
 ## 环境变量
 
@@ -48,6 +79,15 @@ docker compose up -d --build
 | `ADMIN_INIT_USER` | 初始管理员用户名 | admin |
 | `ADMIN_INIT_PASS` | 初始管理员密码(首次登录强制改密) | — |
 | `TZ` | 时区 | Asia/Shanghai |
+| `POSTGRES_PASSWORD` | docker-compose 内 postgres 密码 | postgres |
+
+## 上线流程(单教室)
+
+1. 服务器:`docker compose up -d --build`,确认 `/api/health` 返回 ok
+2. Cloudflare 灵活代理:域名指向服务器,浏览器侧 HTTPS,源站 HTTP
+3. 教室电脑:安装 S 端 + ClassIsland,启动 S 端记下 classid
+4. 电教后台 `/admin` 登录(初始账号密码)→ 登记教室名称 → 创建教师 → 授权教室 → 生成绑定码
+5. 教师手机打开 C 端 → 输入/扫描绑定码 → 添加主屏幕 → 开始呼叫
 
 ## 关键技术决策
 
@@ -56,3 +96,5 @@ docker compose up -d --build
 - 呼叫生命周期:`pending`(8s 反悔期)→ `queued` → `playing` → `played`/`cancelled`
 - 队列权威在服务器,S 端只是播放器,断网/重启不丢队列
 - S 端集成 ClassIsland 官方 IPC 获取上下课时间
+- 播放状态机:上课静默 → 确认下课缓冲(1min/10s)→ 课间逐条播(剩余 >3min)→ 放学自动播完
+- 语音降级链:edge-tts → Windows SAPI → 提示音

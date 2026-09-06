@@ -1,6 +1,8 @@
 services:
   app:
-    build: ./server
+    build:
+      context: .
+      dockerfile: Dockerfile
     container_name: call-system-app
     restart: unless-stopped
     environment:

@@ -1,0 +1,43 @@
+// 请求上下文中注入的身份(经中间件填充)
+export interface TeacherAuth {
+  teacherId: string;
+  teacherName: string;
+}
+
+export interface AdminAuth {
+  adminId: string;
+  username: string;
+}
+
+// 扩展 Express Request,见 middleware 的声明合并
+declare global {
+  namespace Express {
+    interface Request {
+      teacher?: TeacherAuth;
+      admin?: AdminAuth;
+    }
+  }
+}
+
+export type CallStatus = 'pending' | 'queued' | 'playing' | 'played' | 'cancelled';
+
+export interface CallRow {
+  id: string;
+  classid: string;
+  teacher_id: string | null;
+  student_name: string;
+  reason: string;
+  location: string;
+  teacher_name: string;
+  status: CallStatus;
+  created_at: string;
+  pushed_at: string | null;
+  played_at: string | null;
+  cancelled_at: string | null;
+}
+
+export interface ClassroomRow {
+  classid: string;
+  name: string;
+  created_at: string;
+}

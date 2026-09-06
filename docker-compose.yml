@@ -1,0 +1,45 @@
+services:
+  app:
+    build: ./server
+    container_name: call-system-app
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      DATABASE_URL: ${DATABASE_URL}
+      TZ: Asia/Shanghai
+      ADMIN_INIT_USER: ${ADMIN_INIT_USER:-admin}
+      ADMIN_INIT_PASS: ${ADMIN_INIT_PASS:-admin12345}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: call-system-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: callsystem
+      POSTGRES_USER: root
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U root -d callsystem"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  pgdata:

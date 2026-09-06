@@ -1,0 +1,29 @@
+{
+  "name": "call-system-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "教室呼叫系统中心服务器(Node.js + ws + PostgreSQL)",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "migrate": "npm run build && node dist/migrate.js",
+    "test": "npm run build && node dist/crypto.test.js && node dist/middleware.test.js && node dist/utils.test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "pg": "^8.12.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.5.5",
+    "@types/pg": "^8.11.10",
+    "@types/ws": "^8.5.12",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.2"
+  }
+}

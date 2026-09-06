@@ -1,0 +1,34 @@
+import { pool } from '../db.js';
+import { newUuid } from '../crypto.js';
+import { isSOnline } from './wsHub.js';
+
+export interface ClassroomStatus {
+  classid: string;
+  name: string;
+  online: boolean;
+}
+
+export async function registerClassroom(name?: string): Promise<{ classid: string; name: string }> {
+  const classid = newUuid();
+  const { rows } = await pool.query(
+    `INSERT INTO classrooms (classid, name) VALUES ($1, $2) RETURNING classid, name`,
+    [classid, name?.trim() || ''],
+  );
+  return rows[0];
+}
+
+export async function classroomExists(classid: string): Promise<boolean> {
+  const { rows } = await pool.query(`SELECT 1 FROM classrooms WHERE classid = $1`, [classid]);
+  return rows.length > 0;
+}
+
+export async function getClassroomStatus(classid: string): Promise<ClassroomStatus> {
+  const { rows } = await pool.query(`SELECT classid, name FROM classrooms WHERE classid = $1`, [classid]);
+  if (rows.length === 0) throw new Error('教室不存在');
+  return { classid: rows[0].classid, name: rows[0].name, online: isSOnline(classid) };
+}
+
+export async function listClassrooms(): Promise<ClassroomStatus[]> {
+  const { rows } = await pool.query(`SELECT classid, name FROM classrooms ORDER BY created_at ASC`);
+  return rows.map((r) => ({ classid: r.classid, name: r.name, online: isSOnline(r.classid) }));
+}

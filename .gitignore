@@ -1,6 +1,7 @@
 # Node.js / 服务器
 server/node_modules/
 server/dist/
+server/.npm-cache/
 server/*.log
 npm-debug.log*
 

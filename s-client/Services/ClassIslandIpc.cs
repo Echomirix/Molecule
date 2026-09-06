@@ -17,12 +17,14 @@ public class ClassIslandIpc : IDisposable
     private IpcClient? _client;
     private IPublicLessonsService? _lessons;
     private CancellationTokenSource? _cts;
+    /// <summary>仅当 Connect() 成功并拿到服务后才为 true(避免连接挂起窗口误报)</summary>
+    private bool _connected;
 
     public event Action<TimeState>? OnStateChanged;
     public event Action? OnAfterSchool;
     public event Action<bool>? OnConnectionChanged;
 
-    public bool IsConnected => _client != null;
+    public bool IsConnected => _connected;
 
     private TimeState _currentState = TimeState.None;
     public TimeState CurrentState => _currentState;
@@ -60,6 +62,7 @@ public class ClassIslandIpc : IDisposable
 
                 await _client.Connect();
                 _lessons = _client.Provider.CreateIpcProxy<IPublicLessonsService>(_client.PeerProxy);
+                _connected = true;
                 OnConnectionChanged?.Invoke(true);
 
                 // 连接后读取一次初始状态
@@ -79,6 +82,7 @@ public class ClassIslandIpc : IDisposable
             catch
             {
                 // ClassIsland 未运行或连接失败,5 秒后重试
+                _connected = false;
                 _client = null;
                 _lessons = null;
                 OnConnectionChanged?.Invoke(false);
@@ -118,6 +122,7 @@ public class ClassIslandIpc : IDisposable
     public void Dispose()
     {
         _cts?.Cancel();
+        _connected = false;
         _client = null;
         _lessons = null;
     }

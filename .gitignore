@@ -1,0 +1,33 @@
+# Node.js / 服务器
+server/node_modules/
+server/dist/
+server/*.log
+npm-debug.log*
+
+# C 端构建产物
+client/node_modules/
+client/dist/
+client/.vite/
+
+# S 端 .NET 构建产物
+s-client/bin/
+s-client/obj/
+s-client/*.user
+*.suo
+
+# 环境变量 / 密钥
+.env
+.env.*
+!.env.example
+*.local
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# 日志
+logs/
+*.log

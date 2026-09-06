@@ -14,6 +14,12 @@ public class AppSettings
     /// <summary>目标屏幕:0=主屏,1=扩展屏,2=全部</summary>
     public int ScreenMode { get; set; } = 0;
 
+    /// <summary>是否已完成首次配置(服务器地址仍为默认值则视为未配置)</summary>
+    public bool NeedsSetup =>
+        string.IsNullOrWhiteSpace(ServerUrl) ||
+        ServerUrl.StartsWith("ws://127.0.0.1") ||
+        ServerUrl.StartsWith("ws://localhost");
+
     private static string FilePath
     {
         get

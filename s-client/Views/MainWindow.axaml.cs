@@ -17,10 +17,13 @@ public partial class MainWindow : Window
 {
     // 折叠/展开两种尺寸(设备无关像素 DIP)
     private const double CollapsedWidth = 40;
+    private const double CollapsedHeight = 240;
     private const double ExpandedWidth = 320;
+    private const double ExpandedHeight = 480;
 
     private FullscreenPlayer? _playerWindow;
     private TrayIcon? _trayIcon;
+    private SettingsWindow? _settingsWindow;
     private bool _disposed;
     private bool _expanded;
 
@@ -48,6 +51,12 @@ public partial class MainWindow : Window
         Win32.HideFromAltTab(this); // 从 Alt+Tab 隐藏(工具型浮窗)
         _ = App.Server.StartAsync();
         _ = App.Ipc.StartAsync();
+
+        // 首次启动(服务器地址仍是默认值)时自动弹出设置引导
+        if (App.Settings.NeedsSetup)
+        {
+            OpenSettings();
+        }
     }
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
@@ -78,7 +87,7 @@ public partial class MainWindow : Window
         Position = new PixelPoint(xDevice, yDevice);
     }
 
-    // ---- 折叠/展开(右缘锚定:宽度变化时向右贴齐) ----
+    // ---- 折叠/展开(右缘锚定,宽度与高度同时变化) ----
     private void SetExpanded(bool expanded)
     {
         if (_expanded == expanded) return;
@@ -86,29 +95,49 @@ public partial class MainWindow : Window
 
         var screen = Screens.Primary;
         var newWidth = expanded ? ExpandedWidth : CollapsedWidth;
+        var newHeight = expanded ? ExpandedHeight : CollapsedHeight;
 
         if (screen != null)
         {
             var scale = screen.Scaling;
             var bounds = screen.WorkingArea; // PixelRect,设备像素
-            var hDevice = (int)(Height * scale);
-            var xDevice = bounds.X + bounds.Width - (int)(newWidth * scale);
+            var wDevice = (int)(newWidth * scale);
+            var hDevice = (int)(newHeight * scale);
+            var xDevice = bounds.X + bounds.Width - wDevice;
             var yDevice = bounds.Y + (bounds.Height - hDevice) / 2;
             Width = newWidth;
+            Height = newHeight;
             Position = new PixelPoint(xDevice, yDevice);
         }
         else
         {
             Width = newWidth;
+            Height = newHeight;
         }
 
         ExpandedPanel.IsVisible = expanded;
         CollapsedBar.IsVisible = !expanded;
     }
 
-    // 悬停展开,移出折叠
-    private void OnPointerEntered(object? sender, PointerEventArgs e) => SetExpanded(true);
-    private void OnPointerExited(object? sender, PointerEventArgs e) => SetExpanded(false);
+    // ---- 点击展开 / 收起 ----
+    private void OnCollapsedBarPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e)
+        => SetExpanded(true);
+
+    private void OnCollapseClicked(object? sender, RoutedEventArgs e)
+        => SetExpanded(false);
+
+    private void OnSettingsClicked(object? sender, RoutedEventArgs e)
+        => OpenSettings();
+
+    private void OpenSettings()
+    {
+        if (_settingsWindow == null)
+        {
+            _settingsWindow = new SettingsWindow();
+        }
+        _settingsWindow.Show();
+        _settingsWindow.Activate();
+    }
 
     // ---- 托盘图标(Avalonia 原生 TrayIcon) ----
     private void SetupTrayIcon()
@@ -116,9 +145,12 @@ public partial class MainWindow : Window
         var menu = new NativeMenu();
         var showItem = new NativeMenuItem("显示磁吸盘");
         showItem.Click += (_, _) => Dispatcher.UIThread.Post(ShowMagnet);
+        var settingsItem = new NativeMenuItem("设置");
+        settingsItem.Click += (_, _) => Dispatcher.UIThread.Post(OpenSettings);
         var exitItem = new NativeMenuItem("退出");
         exitItem.Click += (_, _) => Dispatcher.UIThread.Post(ExitApp);
         menu.Items.Add(showItem);
+        menu.Items.Add(settingsItem);
         menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(exitItem);
 

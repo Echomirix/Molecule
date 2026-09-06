@@ -8,15 +8,14 @@
         Topmost="True"
         ShowInTaskbar="False"
         TransparencyLevelHint="AcrylicBlur"
-        Background="Transparent"
-        PointerEntered="OnPointerEntered"
-        PointerExited="OnPointerExited">
+        Background="Transparent">
   <Grid>
-    <!-- 折叠细条:屏幕右缘半胶囊,显示待播角标 -->
+    <!-- 折叠细条:屏幕右缘半胶囊,点击展开 -->
     <Border x:Name="CollapsedBar"
             Background="#E8F2F2F7"
             CornerRadius="16,0,0,16"
-            Padding="6,12">
+            Padding="6,12"
+            PointerPressed="OnCollapsedBarPressed">
       <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
         <!-- 待播角标 -->
         <Border x:Name="Badge" Background="#FF3B30" CornerRadius="10"
@@ -28,8 +27,8 @@
         <!-- 铃铛图标 -->
         <TextBlock Text="&#xE7ED;" FontFamily="Segoe MDL2 Assets" FontSize="16"
                    Foreground="#0A84FF" HorizontalAlignment="Center" />
-        <!-- 展开提示箭头 -->
-        <TextBlock Text="&#xE70E;" FontFamily="Segoe MDL2 Assets" FontSize="10"
+        <!-- 展开提示箭头(向左) -->
+        <TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="10"
                    Foreground="#8E8E93" HorizontalAlignment="Center" />
       </StackPanel>
     </Border>
@@ -40,43 +39,58 @@
             Background="#F0FFFFFF"
             CornerRadius="16,0,0,16"
             BoxShadow="0 0 24 0 #30000000"
-            Padding="16">
-      <StackPanel Spacing="12">
-        <TextBlock Text="教室呼叫" FontSize="17" FontWeight="SemiBold" />
-        <TextBlock x:Name="StatusText" Text="…" FontSize="13" Foreground="#8E8E93" TextWrapping="Wrap" />
+            Padding="16,12,16,16">
+      <Grid RowDefinitions="Auto,*">
+        <!-- 头部:标题 + 设置 + 收起 -->
+        <Grid ColumnDefinitions="*,Auto,Auto">
+          <TextBlock Text="教室呼叫" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <Button Grid.Column="1" ToolTip.Tip="设置" Background="Transparent"
+                  Content="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="14"
+                  Foreground="#8E8E93" Padding="6" Click="OnSettingsClicked" />
+          <Button Grid.Column="2" ToolTip.Tip="收起" Background="Transparent"
+                  Content="&#xE70E;" FontFamily="Segoe MDL2 Assets" FontSize="14"
+                  Foreground="#8E8E93" Padding="6" Click="OnCollapseClicked" />
+        </Grid>
 
-        <Border Background="#0A84FF" CornerRadius="12" Padding="14">
-          <StackPanel Spacing="4">
-            <TextBlock x:Name="PhaseText" Text="上课中" FontSize="16" FontWeight="SemiBold" Foreground="White" />
-            <TextBlock x:Name="PhaseDetailText" Text="呼叫将静默排队" FontSize="12" Foreground="#CCFFFFFF" />
+        <!-- 滚动内容区(内容超出可滚动) -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="12" Margin="0,12,0,0">
+            <TextBlock x:Name="StatusText" Text="…" FontSize="13" Foreground="#8E8E93" TextWrapping="Wrap" />
+
+            <Border Background="#0A84FF" CornerRadius="12" Padding="14">
+              <StackPanel Spacing="4">
+                <TextBlock x:Name="PhaseText" Text="上课中" FontSize="16" FontWeight="SemiBold" Foreground="White" />
+                <TextBlock x:Name="PhaseDetailText" Text="呼叫将静默排队" FontSize="12" Foreground="#CCFFFFFF" />
+              </StackPanel>
+            </Border>
+
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="待播队列" FontSize="14" VerticalAlignment="Center" />
+              <TextBlock x:Name="QueueCountText" Grid.Column="1" Text="0" FontSize="20" FontWeight="Bold" Foreground="#0A84FF" />
+            </Grid>
+
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="剩余课间" FontSize="14" VerticalAlignment="Center" />
+              <TextBlock x:Name="BreakingText" Grid.Column="1" Text="--:--" FontSize="14" Foreground="#6E6E73" />
+            </Grid>
+
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="ClassIsland" FontSize="14" VerticalAlignment="Center" />
+              <TextBlock x:Name="IpcText" Grid.Column="1" Text="连接中…" FontSize="13" Foreground="#FF9500" />
+            </Grid>
+
+            <Button x:Name="DismissButton" Content="确认下课" FontSize="16" FontWeight="SemiBold"
+                    Background="#34C759" Foreground="White" CornerRadius="12" Height="48"
+                    Click="OnDismissClicked" />
+
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <TextBlock x:Name="ClassIdText" Text="编号:------" FontSize="12" Foreground="#8E8E93" VerticalAlignment="Center" />
+              <Button x:Name="CopyButton" Content="复制" FontSize="12" Background="#E5E5EA" CornerRadius="8" Padding="10,4"
+                      Click="OnCopyClicked" />
+            </StackPanel>
           </StackPanel>
-        </Border>
-
-        <Grid ColumnDefinitions="*,Auto">
-          <TextBlock Text="待播队列" FontSize="14" VerticalAlignment="Center" />
-          <TextBlock x:Name="QueueCountText" Grid.Column="1" Text="0" FontSize="20" FontWeight="Bold" Foreground="#0A84FF" />
-        </Grid>
-
-        <Grid ColumnDefinitions="*,Auto">
-          <TextBlock Text="剩余课间" FontSize="14" VerticalAlignment="Center" />
-          <TextBlock x:Name="BreakingText" Grid.Column="1" Text="--:--" FontSize="14" Foreground="#6E6E73" />
-        </Grid>
-
-        <Grid ColumnDefinitions="*,Auto">
-          <TextBlock Text="ClassIsland" FontSize="14" VerticalAlignment="Center" />
-          <TextBlock x:Name="IpcText" Grid.Column="1" Text="连接中…" FontSize="13" Foreground="#FF9500" />
-        </Grid>
-
-        <Button x:Name="DismissButton" Content="确认下课" FontSize="16" FontWeight="SemiBold"
-                Background="#34C759" Foreground="White" CornerRadius="12" Height="48"
-                Click="OnDismissClicked" />
-
-        <StackPanel Orientation="Horizontal" Spacing="8">
-          <TextBlock x:Name="ClassIdText" Text="编号:------" FontSize="12" Foreground="#8E8E93" VerticalAlignment="Center" />
-          <Button x:Name="CopyButton" Content="复制" FontSize="12" Background="#E5E5EA" CornerRadius="8" Padding="10,4"
-                  Click="OnCopyClicked" />
-        </StackPanel>
-      </StackPanel>
+        </ScrollViewer>
+      </Grid>
     </Border>
   </Grid>
 </Window>

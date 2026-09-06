@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using NAudio.Wave;
 using SClient.Models;
+using SClient.Utils;
 
 namespace SClient.Views;
 
@@ -24,6 +25,7 @@ public partial class FullscreenPlayer : Window
     {
         // 定位到目标屏幕(设置里的 ScreenMode)
         ApplyScreenMode();
+        Win32.HideFromAltTab(this); // 全屏播放窗口也不出现在 Alt+Tab
     }
 
     private void ApplyScreenMode()

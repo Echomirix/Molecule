@@ -1,21 +1,28 @@
 using System;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using SClient.Models;
 using SClient.Services;
+using SClient.Utils;
 using Color = Avalonia.Media.Color;
 
 namespace SClient.Views;
 
 public partial class MainWindow : Window
 {
+    // 折叠/展开两种尺寸(设备无关像素 DIP)
+    private const double CollapsedWidth = 40;
+    private const double ExpandedWidth = 320;
+
     private FullscreenPlayer? _playerWindow;
     private TrayIcon? _trayIcon;
     private bool _disposed;
+    private bool _expanded;
 
     public MainWindow()
     {
@@ -38,14 +45,13 @@ public partial class MainWindow : Window
     {
         PositionMagnetPanel();
         SetupTrayIcon();
-        // 启动服务
+        Win32.HideFromAltTab(this); // 从 Alt+Tab 隐藏(工具型浮窗)
         _ = App.Server.StartAsync();
         _ = App.Ipc.StartAsync();
     }
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        // 关闭时最小化到托盘(不退出)
         if (!_disposed)
         {
             e.Cancel = true;
@@ -56,20 +62,53 @@ public partial class MainWindow : Window
     private string ShortClassId(string classid)
         => classid.Length >= 6 ? classid[^6..] : classid;
 
-    // ---- 磁吸盘位置:屏幕右侧垂直居中 ----
+    // ---- 磁吸盘定位:屏幕右缘垂直居中 ----
+    // 关键:WorkingArea 与 Scaling 均为设备像素,Width 为 DIP,需先换算,
+    // 否则在 125%/150% 缩放下会偏到屏幕中间。
     private void PositionMagnetPanel()
     {
         var screen = Screens.Primary;
         if (screen == null) return;
-        var bounds = screen.WorkingArea;
-        var scale = screen.Scaling;
-        var w = Width * scale;
-        var h = Height * scale;
-        Position = new PixelPoint(
-            (int)(bounds.X + bounds.Width / scale - Width),
-            (int)(bounds.Y + bounds.Height / scale / 2 - Height / 2)
-        );
+        var bounds = screen.WorkingArea;          // 设备像素
+        var scale = screen.Scaling;               // 缩放比例
+        var wDip = Width;
+        var hDip = Height;
+        var xDevice = bounds.X + bounds.Width - (int)(wDip * scale);
+        var yDevice = bounds.Y + (bounds.Height - (int)(hDip * scale)) / 2;
+        Position = new PixelPoint(xDevice, yDevice);
     }
+
+    // ---- 折叠/展开(右缘锚定:宽度变化时向右贴齐) ----
+    private void SetExpanded(bool expanded)
+    {
+        if (_expanded == expanded) return;
+        _expanded = expanded;
+
+        var screen = Screens.Primary;
+        var newWidth = expanded ? ExpandedWidth : CollapsedWidth;
+
+        if (screen != null)
+        {
+            var scale = screen.Scaling;
+            var bounds = screen.WorkingArea; // PixelRect,设备像素
+            var hDevice = (int)(Height * scale);
+            var xDevice = bounds.X + bounds.Width - (int)(newWidth * scale);
+            var yDevice = bounds.Y + (bounds.Height - hDevice) / 2;
+            Width = newWidth;
+            Position = new PixelPoint(xDevice, yDevice);
+        }
+        else
+        {
+            Width = newWidth;
+        }
+
+        ExpandedPanel.IsVisible = expanded;
+        CollapsedBar.IsVisible = !expanded;
+    }
+
+    // 悬停展开,移出折叠
+    private void OnPointerEntered(object? sender, PointerEventArgs e) => SetExpanded(true);
+    private void OnPointerExited(object? sender, PointerEventArgs e) => SetExpanded(false);
 
     // ---- 托盘图标(Avalonia 原生 TrayIcon) ----
     private void SetupTrayIcon()
@@ -96,6 +135,7 @@ public partial class MainWindow : Window
     {
         Show();
         Activate();
+        SetExpanded(true); // 托盘点击/双击:直接展开
         PositionMagnetPanel();
     }
 
@@ -126,6 +166,7 @@ public partial class MainWindow : Window
                     PhaseText.Text = "上课中";
                     PhaseDetailText.Text = "呼叫将静默排队";
                     DismissButton.Background = new SolidColorBrush(Color.Parse("#34C759"));
+                    DismissButton.IsEnabled = true;
                     break;
                 case PlayerPhase.Buffering:
                     PhaseText.Text = "待缓冲";
@@ -169,7 +210,12 @@ public partial class MainWindow : Window
 
     private void OnQueueCountChanged(int count)
     {
-        Dispatcher.UIThread.Post(() => QueueCountText.Text = count.ToString());
+        Dispatcher.UIThread.Post(() =>
+        {
+            QueueCountText.Text = count.ToString();
+            BadgeText.Text = count > 99 ? "99+" : count.ToString();
+            Badge.IsVisible = count > 0;
+        });
     }
 
     private void OnStatusText(string text)
@@ -195,14 +241,7 @@ public partial class MainWindow : Window
             IpcText.Foreground = connected
                 ? new SolidColorBrush(Color.Parse("#34C759"))
                 : new SolidColorBrush(Color.Parse("#FF9500"));
-            if (connected)
-            {
-                UpdateBreakingText();
-            }
-            else
-            {
-                BreakingText.Text = "--:--";
-            }
+            UpdateBreakingText();
         });
     }
 

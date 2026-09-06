@@ -40,6 +40,7 @@ public partial class MainWindow : Window
         App.Player.OnStatusText += OnStatusText;
         App.Player.OnBufferCountdown += OnBufferCountdown;
         App.Ipc.OnConnectionChanged += OnIpcConnectionChanged;
+        App.Server.OnConnectionChanged += OnServerConnectionChanged;
 
         ClassIdText.Text = "编号:" + ShortClassId(App.Settings.Classid);
     }
@@ -134,6 +135,8 @@ public partial class MainWindow : Window
         if (_settingsWindow == null)
         {
             _settingsWindow = new SettingsWindow();
+            // 窗口关闭后置空引用,避免再次 Show 已关闭窗口导致崩溃
+            _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
         _settingsWindow.Show();
         _settingsWindow.Activate();
@@ -183,6 +186,7 @@ public partial class MainWindow : Window
             _trayIcon = null;
         }
         _playerWindow?.Close();
+        _settingsWindow?.Close();
         Close();
     }
 
@@ -274,6 +278,17 @@ public partial class MainWindow : Window
                 ? new SolidColorBrush(Color.Parse("#34C759"))
                 : new SolidColorBrush(Color.Parse("#FF9500"));
             UpdateBreakingText();
+        });
+    }
+
+    private void OnServerConnectionChanged(bool connected)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            ServerText.Text = connected ? "已连接" : "未连接";
+            ServerText.Foreground = connected
+                ? new SolidColorBrush(Color.Parse("#34C759"))
+                : new SolidColorBrush(Color.Parse("#FF3B30"));
         });
     }
 

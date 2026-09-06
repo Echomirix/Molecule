@@ -79,8 +79,15 @@
               <TextBlock x:Name="IpcText" Grid.Column="1" Text="连接中…" FontSize="13" Foreground="#FF9500" />
             </Grid>
 
-            <Button x:Name="DismissButton" Content="确认下课" FontSize="16" FontWeight="SemiBold"
-                    Background="#34C759" Foreground="White" CornerRadius="12" Height="48"
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Text="服务器" FontSize="14" VerticalAlignment="Center" />
+              <TextBlock x:Name="ServerText" Grid.Column="1" Text="连接中…" FontSize="13" Foreground="#FF9500" />
+            </Grid>
+
+            <Button x:Name="DismissButton" Content="确认下课" FontSize="17" FontWeight="SemiBold"
+                    Background="#34C759" Foreground="White" CornerRadius="12" Height="52"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    VerticalContentAlignment="Center"
                     Click="OnDismissClicked" />
 
             <StackPanel Orientation="Horizontal" Spacing="8">

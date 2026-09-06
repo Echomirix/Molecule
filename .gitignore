@@ -31,6 +31,9 @@ Thumbs.db
 .vscode/
 .idea/
 .codewhale/
+*.png
+*.jpg
+*.jpeg
 
 # 日志
 logs/

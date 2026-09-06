@@ -199,7 +199,10 @@ public class PlayerStateMachine
                 if (_ipcState == TimeState.OnClass) break;
 
                 // 课间(非放学)播放前检查剩余时间 ≤3min 则停止回队
-                if (_phase == PlayerPhase.Breaking && BreakingTimeLeft <= TimeSpan.FromMinutes(3))
+                // 仅在有 ClassIsland 连接时才做此检查;无 CI(纯手动模式)时剩余时间不可知,视为课间足够
+                if (_ipc.IsConnected &&
+                    _phase == PlayerPhase.Breaking &&
+                    BreakingTimeLeft <= TimeSpan.FromMinutes(3))
                 {
                     SetStatus("课间剩余不足 3 分钟,停止播报");
                     break;

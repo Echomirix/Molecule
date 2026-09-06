@@ -71,12 +71,12 @@
 
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Text="剩余课间" FontSize="14" VerticalAlignment="Center" />
-              <TextBlock x:Name="BreakingText" Grid.Column="1" Text="--:--" FontSize="14" Foreground="#6E6E73" />
+              <TextBlock x:Name="BreakingText" Grid.Column="1" Text="手动" FontSize="14" Foreground="#6E6E73" />
             </Grid>
 
             <Grid ColumnDefinitions="*,Auto">
               <TextBlock Text="ClassIsland" FontSize="14" VerticalAlignment="Center" />
-              <TextBlock x:Name="IpcText" Grid.Column="1" Text="连接中…" FontSize="13" Foreground="#FF9500" />
+              <TextBlock x:Name="IpcText" Grid.Column="1" Text="未连接(手动模式)" FontSize="13" Foreground="#8E8E93" />
             </Grid>
 
             <Grid ColumnDefinitions="*,Auto">
@@ -84,11 +84,11 @@
               <TextBlock x:Name="ServerText" Grid.Column="1" Text="连接中…" FontSize="13" Foreground="#FF9500" />
             </Grid>
 
-            <Button x:Name="DismissButton" Content="确认下课" FontSize="17" FontWeight="SemiBold"
-                    Background="#34C759" Foreground="White" CornerRadius="12" Height="52"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                    VerticalContentAlignment="Center"
-                    Click="OnDismissClicked" />
+            <Button x:Name="DismissButton" Background="#34C759" CornerRadius="12" Height="52"
+                    HorizontalAlignment="Stretch" Click="OnDismissClicked">
+              <TextBlock x:Name="DismissText" Text="确认下课" FontSize="17" FontWeight="SemiBold"
+                         Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Button>
 
             <StackPanel Orientation="Horizontal" Spacing="8">
               <TextBlock x:Name="ClassIdText" Text="编号:------" FontSize="12" Foreground="#8E8E93" VerticalAlignment="Center" />

@@ -8,7 +8,7 @@ import {
 import {
   markPlaying, markPlayed, listQueued, resetPlayingOnConnect,
 } from './services/calls.js';
-import { classroomExists } from './services/classrooms.js';
+import { ensureClassroom } from './services/classrooms.js';
 
 /**
  * WebSocket 中转:
@@ -53,17 +53,21 @@ export function attachWebSocket(server: Server): void {
 
 function handleSUpgrade(req: IncomingMessage, socket: any, head: Buffer, classid: string, wss: WebSocketServer): void {
   void (async () => {
-    const exists = await classroomExists(classid);
-    if (!exists) {
-      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+    // 校验 classid 为合法 UUID;不存在则自动注册(S 端首次连接即登记教室)
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(classid)) {
+      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
       socket.destroy();
       return;
     }
+    await ensureClassroom(classid);
     wss.handleUpgrade(req, socket, head, (ws) => {
       (ws as any)._meta = { kind: 's', classid };
       wss.emit('connection', ws, req);
     });
-  })();
+  })().catch((err) => {
+    console.error('[ws] S 升级处理失败:', err);
+    socket.destroy();
+  });
 }
 
 function handleCUpgrade(req: IncomingMessage, socket: any, head: Buffer, token: string, wss: WebSocketServer): void {

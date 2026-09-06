@@ -273,10 +273,10 @@ public partial class MainWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            IpcText.Text = connected ? "已连接" : "等待 ClassIsland 启动…";
+            IpcText.Text = connected ? "已连接" : "未连接(手动模式)";
             IpcText.Foreground = connected
                 ? new SolidColorBrush(Color.Parse("#34C759"))
-                : new SolidColorBrush(Color.Parse("#FF9500"));
+                : new SolidColorBrush(Color.Parse("#8E8E93"));
             UpdateBreakingText();
         });
     }
@@ -294,6 +294,12 @@ public partial class MainWindow : Window
 
     private void UpdateBreakingText()
     {
+        if (!App.Ipc.IsConnected)
+        {
+            // 无 ClassIsland:纯手动模式,无课间倒计时
+            BreakingText.Text = "手动";
+            return;
+        }
         var left = App.Ipc.BreakingTimeLeft;
         BreakingText.Text = left > TimeSpan.Zero ? $"{left.Minutes:00}:{left.Seconds:00}" : "--:--";
     }

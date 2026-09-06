@@ -1,0 +1,222 @@
+/* ============ 设计令牌(Apple 浅色风格) ============ */
+:root {
+  /* 系统色板 */
+  --blue: #0a84ff;
+  --green: #34c759;
+  --red: #ff3b30;
+  --orange: #ff9500;
+  --gray: #8e8e93;
+  --gray-2: #aeaeb2;
+  --gray-3: #c7c7cc;
+  --gray-4: #d1d1d6;
+  --gray-5: #e5e5ea;
+  --gray-6: #f2f2f7;
+
+  /* 语义色 */
+  --bg: #f2f2f7;           /* 系统分组背景 */
+  --bg-elevated: #ffffff;  /* 卡片/浮层 */
+  --text-primary: #1c1c1e;
+  --text-secondary: #6e6e73;
+  --text-tertiary: #8e8e93;
+  --separator: rgba(60, 60, 67, 0.29);
+  --fill: rgba(120, 120, 128, 0.12);
+
+  /* 圆角 */
+  --radius-lg: 16px;
+  --radius-md: 12px;
+  --radius-sm: 10px;
+
+  /* 阴影(轻,用于浮层) */
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.04);
+  --shadow-sheet: 0 -4px 24px rgba(0, 0, 0, 0.12);
+
+  /* 弹簧动效(Apple:临界阻尼默认,动量交互才加回弹) */
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);      /* 接近 iOS spring,轻微回弹 */
+  --spring-damped: cubic-bezier(0.32, 0.72, 0, 1); /* 临界阻尼,无回弹 */
+
+  /* 毛玻璃 */
+  --material: rgba(255, 255, 255, 0.72);
+
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html, body, #app, #admin {
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text-primary);
+  /* 禁止页面级橡皮筋,保留 iOS 手感由各容器控制 */
+  overscroll-behavior-y: none;
+}
+
+button {
+  font-family: inherit;
+  font-size: inherit;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+input, textarea, select {
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+}
+
+a {
+  color: var(--blue);
+  text-decoration: none;
+}
+
+/* 大标题:负字距 */
+.display {
+  font-size: 34px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* 正文:正字距略开 */
+.caption {
+  font-size: 13px;
+  color: var(--text-tertiary);
+  letter-spacing: 0.01em;
+}
+
+/* ============ 通用控件 ============ */
+
+/* iOS 风格按钮(主按钮 = 蓝底白字) */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: var(--radius-md);
+  font-size: 17px;
+  font-weight: 600;
+  transition: transform 100ms ease-out, opacity 100ms ease-out;
+  user-select: none;
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn-primary {
+  background: var(--blue);
+  color: #fff;
+}
+.btn-primary:disabled {
+  opacity: 0.4;
+}
+.btn-secondary {
+  background: var(--fill);
+  color: var(--blue);
+}
+.btn-danger {
+  background: var(--red);
+  color: #fff;
+}
+.btn-ghost {
+  background: transparent;
+  color: var(--blue);
+}
+
+/* 卡片 */
+.card {
+  background: var(--bg-elevated);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+/* 分组列表(inset grouped) */
+.group {
+  background: var(--bg-elevated);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.group > .row + .row {
+  border-top: 1px solid var(--separator);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 16px;
+  width: 100%;
+  text-align: left;
+}
+
+/* 输入框 */
+.field {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--gray-4);
+  background: var(--bg-elevated);
+  font-size: 17px;
+  outline: none;
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+.field:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.18);
+}
+.field::placeholder {
+  color: var(--gray-2);
+}
+
+/* 毛玻璃工具栏/导航 */
+.material {
+  background: var(--material);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+}
+
+/* 分隔标题 */
+.section-label {
+  padding: 16px 16px 8px;
+  font-size: 13px;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+/* 动效:进入/离开 */
+.fade-enter-active, .fade-leave-active {
+  transition: opacity 200ms ease;
+}
+.fade-enter-from, .fade-leave-to {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

@@ -35,8 +35,19 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
 });
 
-// 静态托管(C 端构建产物 + 电教后台,构建后拷贝到 public/)
+// 静态托管(C 端构建产物 + 电教后台,由 client 构建输出到 public/)
 app.use(express.static('public'));
+
+// /admin 显式路由(电教后台入口)
+app.get('/admin', (_req, res) => {
+  res.sendFile('public/admin.html', { root: process.cwd() });
+});
+
+// C 端 SPA fallback(其余非 API 路径回 index.html)
+app.get('*', (req, res, next) => {
+  if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
+  res.sendFile('public/index.html', { root: process.cwd() });
+});
 
 app.use(errorHandler);
 

@@ -32,3 +32,7 @@ export async function listClassrooms(): Promise<ClassroomStatus[]> {
   const { rows } = await pool.query(`SELECT classid, name FROM classrooms ORDER BY created_at ASC`);
   return rows.map((r) => ({ classid: r.classid, name: r.name, online: isSOnline(r.classid) }));
 }
+
+export async function renameClassroom(classid: string, name: string): Promise<void> {
+  await pool.query(`UPDATE classrooms SET name = $1 WHERE classid = $2`, [name.trim(), classid]);
+}

@@ -1,0 +1,321 @@
+<script setup lang="ts">
+import { ref, onMounted } from 'vue';
+import { api } from '../lib/api';
+import { toast } from '../lib/toast';
+import Modal from '../components/Modal.vue';
+
+interface Teacher {
+  id: string;
+  name: string;
+  disabled: boolean;
+  classroom_count: number;
+  device_count: number;
+  created_at: string;
+}
+interface Device {
+  id: number;
+  token_prefix: string;
+  device_info: string | null;
+  last_used_at: string;
+  created_at: string;
+}
+interface Classroom { classid: string; name: string; online: boolean; }
+
+const teachers = ref<Teacher[]>([]);
+const classrooms = ref<Classroom[]>([]);
+const loading = ref(true);
+
+// 弹窗状态
+const showCreate = ref(false);
+const showEdit = ref(false);
+const showDelete = ref(false);
+const showBindCode = ref(false);
+const showDevices = ref(false);
+const showAuthorize = ref(false);
+
+const current = ref<Teacher | null>(null);
+const formName = ref('');
+const bindCode = ref('');
+const devices = ref<Device[]>([]);
+const authorizeIds = ref<string[]>([]);
+
+async function load() {
+  loading.value = true;
+  try {
+    [teachers.value, classrooms.value] = await Promise.all([
+      api<{ items: Teacher[] }>('/api/admin/teachers').then((r) => r.items),
+      api<{ items: Classroom[] }>('/api/admin/classrooms').then((r) => r.items),
+    ]);
+  } finally {
+    loading.value = false;
+  }
+}
+onMounted(load);
+
+function notify(m: string, t: 'success' | 'error' | 'info' = 'success') { toast(m, t); }
+
+// 创建
+async function doCreate() {
+  await api('/api/admin/teachers', { method: 'POST', body: { name: formName.value } });
+  showCreate.value = false;
+  notify('已创建教师');
+  load();
+}
+
+// 编辑/禁用
+async function doEdit() {
+  await api(`/api/admin/teachers/${current.value!.id}`, {
+    method: 'PATCH',
+    body: { name: formName.value, disabled: current.value!.disabled },
+  });
+  showEdit.value = false;
+  notify('已保存');
+  load();
+}
+async function toggleDisable(t: Teacher) {
+  await api(`/api/admin/teachers/${t.id}`, { method: 'PATCH', body: { disabled: !t.disabled } });
+  notify(t.disabled ? '已启用' : '已禁用');
+  load();
+}
+
+// 删除
+async function doDelete() {
+  await api(`/api/admin/teachers/${current.value!.id}`, { method: 'DELETE' });
+  showDelete.value = false;
+  notify('已删除教师');
+  load();
+}
+
+// 绑定码
+async function doGenBindCode() {
+  const r = await api<{ bind_token: string }>(`/api/admin/teachers/${current.value!.id}/bind-code`, { method: 'POST', body: {} });
+  bindCode.value = r.bind_token;
+}
+async function copyBindCode() {
+  await navigator.clipboard.writeText(bindCode.value);
+  notify('绑定码已复制', 'info');
+}
+
+// 设备
+async function openDevices(t: Teacher) {
+  current.value = t;
+  showDevices.value = true;
+  const r = await api<{ items: Device[] }>(`/api/admin/teachers/${t.id}/devices`);
+  devices.value = r.items;
+}
+async function revokeDevice(d: Device) {
+  await api(`/api/admin/teachers/${current.value!.id}/devices/${d.id}`, { method: 'DELETE' });
+  notify('已吊销该设备');
+  openDevices(current.value!);
+}
+async function revokeAll() {
+  await api(`/api/admin/teachers/${current.value!.id}/devices`, { method: 'DELETE' });
+  notify('已吊销全部设备');
+  openDevices(current.value!);
+}
+
+// 授权
+async function openAuthorize(t: Teacher) {
+  current.value = t;
+  authorizeIds.value = classrooms.value.filter(() => false).map(() => '');
+  // 预填当前已授权(通过教师列表未含授权详情,这里直接加载全部后由用户勾选;简化:预置空,授权为增量)
+  showAuthorize.value = true;
+}
+async function doAuthorize() {
+  await api(`/api/admin/teachers/${current.value!.id}/authorize`, {
+    method: 'POST',
+    body: { classroom_ids: authorizeIds.value },
+  });
+  showAuthorize.value = false;
+  notify('已更新授权');
+  load();
+}
+
+function openCreate() { formName.value = ''; showCreate.value = true; }
+function openEdit(t: Teacher) { current.value = t; formName.value = t.name; showEdit.value = true; }
+function openDelete(t: Teacher) { current.value = t; showDelete.value = true; }
+function openBindCode(t: Teacher) { current.value = t; bindCode.value = ''; showBindCode.value = true; }
+</script>
+
+<template>
+  <div>
+    <div class="toolbar">
+      <input class="field search" type="search" placeholder="搜索教师…" />
+      <button class="btn btn-primary" @click="openCreate">
+        <i class="fa-solid fa-plus" /> 新增教师
+      </button>
+    </div>
+
+    <div v-if="loading" class="empty">加载中…</div>
+    <div v-else-if="teachers.length === 0" class="empty">暂无教师</div>
+    <div v-else class="list">
+      <div v-for="t in teachers" :key="t.id" class="card item">
+        <div class="item-main">
+          <div class="avatar">{{ t.name.slice(0, 1) }}</div>
+          <div class="item-info">
+            <div class="item-name">
+              {{ t.name }}
+              <span v-if="t.disabled" class="badge badge-off">已禁用</span>
+            </div>
+            <div class="item-meta">{{ t.classroom_count }} 间教室 · {{ t.device_count }} 台设备</div>
+          </div>
+        </div>
+        <div class="item-actions">
+          <button class="icon-btn" :title="t.disabled ? '启用' : '禁用'" @click="toggleDisable(t)">
+            <i :class="`fa-solid ${t.disabled ? 'fa-toggle-off' : 'fa-toggle-on'}`" :style="t.disabled ? '' : 'color: var(--green)'" />
+          </button>
+          <button class="icon-btn" title="授权教室" @click="openAuthorize(t)"><i class="fa-solid fa-chalkboard" /></button>
+          <button class="icon-btn" title="绑定码" @click="openBindCode(t)"><i class="fa-solid fa-qrcode" /></button>
+          <button class="icon-btn" title="设备" @click="openDevices(t)"><i class="fa-solid fa-mobile-screen" /></button>
+          <button class="icon-btn" title="编辑" @click="openEdit(t)"><i class="fa-solid fa-pen" /></button>
+          <button class="icon-btn danger" title="删除" @click="openDelete(t)"><i class="fa-solid fa-trash" /></button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 创建 -->
+    <Modal v-model="showCreate" title="新增教师">
+      <input v-model="formName" class="field" placeholder="教师姓名" />
+      <template #footer>
+        <button class="btn btn-secondary" @click="showCreate = false">取消</button>
+        <button class="btn btn-primary" :disabled="!formName.trim()" @click="doCreate">创建</button>
+      </template>
+    </Modal>
+
+    <!-- 编辑 -->
+    <Modal v-model="showEdit" title="编辑教师">
+      <input v-model="formName" class="field" placeholder="教师姓名" />
+      <div class="switch-row" @click="current!.disabled = !current!.disabled">
+        <div>
+          <div class="switch-label">停用账号</div>
+          <div class="switch-desc">停用后该教师所有设备立即退出</div>
+        </div>
+        <div class="switch" :class="{ on: !current!.disabled }"><div class="knob" /></div>
+      </div>
+      <template #footer>
+        <button class="btn btn-secondary" @click="showEdit = false">取消</button>
+        <button class="btn btn-primary" :disabled="!formName.trim()" @click="doEdit">保存</button>
+      </template>
+    </Modal>
+
+    <!-- 删除确认 -->
+    <Modal v-model="showDelete" title="删除教师">
+      <p style="color: var(--text-secondary)">确定删除教师「{{ current?.name }}」吗?</p>
+      <p class="caption" style="margin-top: 8px">历史呼叫记录将保留,但无法关联教师详情。</p>
+      <template #footer>
+        <button class="btn btn-secondary" @click="showDelete = false">取消</button>
+        <button class="btn btn-danger" @click="doDelete">删除</button>
+      </template>
+    </Modal>
+
+    <!-- 绑定码 -->
+    <Modal v-model="showBindCode" title="生成绑定码">
+      <p class="caption" style="margin-bottom: 12px">为教师「{{ current?.name }}」生成一次性绑定码(5 分钟有效)</p>
+      <button class="btn btn-primary" style="width: 100%" @click="doGenBindCode">
+        <i class="fa-solid fa-qrcode" /> 生成绑定码
+      </button>
+      <div v-if="bindCode" class="bindcode-box">
+        <code class="bindcode">{{ bindCode }}</code>
+        <button class="btn btn-secondary" style="margin-top: 12px" @click="copyBindCode">复制绑定码</button>
+      </div>
+      <template #footer>
+        <button class="btn btn-secondary" @click="showBindCode = false">关闭</button>
+      </template>
+    </Modal>
+
+    <!-- 设备列表 -->
+    <Modal v-model="showDevices" :title="`设备 · ${current?.name}`">
+      <div v-if="devices.length === 0" class="empty">暂无绑定设备</div>
+      <div v-else class="group">
+        <div v-for="d in devices" :key="d.id" class="row" style="justify-content: space-between">
+          <div>
+            <div class="item-name">{{ d.device_info || '未知设备' }}</div>
+            <div class="item-meta">token {{ d.token_prefix }}…</div>
+          </div>
+          <button class="btn btn-secondary" style="min-height: 32px; padding: 0 12px" @click="revokeDevice(d)">吊销</button>
+        </div>
+      </div>
+      <template #footer>
+        <button v-if="devices.length > 0" class="btn btn-danger" @click="revokeAll">吊销全部</button>
+        <button class="btn btn-secondary" @click="showDevices = false">关闭</button>
+      </template>
+    </Modal>
+
+    <!-- 授权 -->
+    <Modal v-model="showAuthorize" :title="`授权 · ${current?.name}`">
+      <p class="caption" style="margin-bottom: 12px">勾选该教师可使用的教室</p>
+      <div class="group">
+        <label v-for="c in classrooms" :key="c.classid" class="row" style="cursor: pointer">
+          <input v-model="authorizeIds" type="checkbox" :value="c.classid" class="checkbox" />
+          <span class="item-name">{{ c.name || c.classid.slice(0, 8) }}</span>
+          <span class="dot" :class="{ on: c.online }" />
+        </label>
+      </div>
+      <template #footer>
+        <button class="btn btn-secondary" @click="showAuthorize = false">取消</button>
+        <button class="btn btn-primary" @click="doAuthorize">保存授权</button>
+      </template>
+    </Modal>
+  </div>
+</template>
+
+<style scoped>
+.toolbar { display: flex; gap: 12px; margin-bottom: 16px; }
+.search { max-width: 240px; }
+.list { display: flex; flex-direction: column; gap: 12px; }
+.item { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; gap: 12px; }
+.item-main { display: flex; align-items: center; gap: 12px; }
+.avatar {
+  width: 44px; height: 44px; border-radius: 50%;
+  background: var(--fill); color: var(--blue);
+  font-size: 18px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center;
+}
+.item-name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.item-meta { font-size: 13px; color: var(--text-tertiary); margin-top: 2px; }
+.item-actions { display: flex; gap: 4px; }
+.icon-btn {
+  width: 36px; height: 36px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--text-secondary);
+  transition: background 120ms ease-out;
+}
+.icon-btn:hover { background: var(--fill); }
+.icon-btn.danger { color: var(--red); }
+.badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; }
+.badge-off { background: rgba(255, 59, 48, 0.12); color: var(--red); }
+.empty { text-align: center; color: var(--text-tertiary); padding: 40px; }
+
+.switch-row { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
+.switch-label { font-size: 17px; }
+.switch-desc { font-size: 13px; color: var(--text-tertiary); }
+.switch {
+  width: 51px; height: 31px; border-radius: 999px;
+  background: var(--gray-4);
+  position: relative;
+  transition: background 200ms ease;
+  flex-shrink: 0;
+}
+.switch.on { background: var(--green); }
+.knob {
+  position: absolute; top: 2px; left: 2px;
+  width: 27px; height: 27px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,0.2);
+  transition: transform 240ms var(--spring);
+}
+.switch.on .knob { transform: translateX(20px); }
+
+.bindcode-box { margin-top: 16px; text-align: center; }
+.bindcode {
+  display: block;
+  padding: 14px;
+  background: var(--gray-6);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  word-break: break-all;
+  font-family: ui-monospace, monospace;
+}
+.checkbox { width: 22px; height: 22px; accent-color: var(--blue); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--gray-4); margin-left: auto; }
+.dot.on { background: var(--green); }
+</style>

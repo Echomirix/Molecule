@@ -2,12 +2,14 @@
 server/node_modules/
 server/dist/
 server/.npm-cache/
+server/public/
 server/*.log
 npm-debug.log*
 
 # C 端构建产物
 client/node_modules/
 client/dist/
+client/.npm-cache/
 client/.vite/
 
 # S 端 .NET 构建产物

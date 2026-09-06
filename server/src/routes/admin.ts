@@ -10,7 +10,7 @@ import {
   listGlobalCalls, listAuditLogs, dashboardStats,
 } from '../services/admin.js';
 import { createBindCode } from '../services/teachers.js';
-import { listClassrooms } from '../services/classrooms.js';
+import { listClassrooms, renameClassroom } from '../services/classrooms.js';
 
 export const adminRouter = Router();
 
@@ -145,6 +145,15 @@ adminRouter.delete('/teachers/:id/authorize/:classid', async (req, res, next) =>
 
 adminRouter.get('/classrooms', async (_req, res, next) => {
   try { res.json({ items: await listClassrooms() }); } catch (err) { next(err); }
+});
+
+/** PATCH /api/admin/classrooms/:id — 教室改名 */
+adminRouter.patch('/classrooms/:id', async (req, res, next) => {
+  try {
+    await renameClassroom(req.params.id, String(req.body?.name ?? ''));
+    await audit('classroom.rename', 'classroom', req.params.id, { name: req.body?.name })(req);
+    res.json({ ok: true });
+  } catch (err) { next(err); }
 });
 
 // ---- 全局记录 ----

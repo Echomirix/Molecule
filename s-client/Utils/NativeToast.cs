@@ -134,30 +134,44 @@ public static class NativeToast
     }
 
     /// <summary>
-    /// 当前系统通知设置状态(供设置窗口展示,便于现场判断通知被谁关掉了)。
-    /// 非 Enabled 时通知不会弹横幅,而代码无法绕过。
+    /// 通知是否可用(只检查,不发送)。
+    /// 系统或策略关闭通知时返回 false,调用方应据此放弃"收起画面"等动作 ——
+    /// 这种状态下通知永远不会出现,收起画面等于什么都看不到。
     /// </summary>
+    public static bool IsAvailable() => GetSetting() == NotificationSetting.Enabled;
+
+    /// <summary>当前系统通知设置状态(供设置窗口展示,便于现场判断通知被谁关掉了)</summary>
     public static string DescribeSetting()
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063)) return "系统版本过低(需 Win10 1703+)";
 
+        var setting = GetSetting();
+        return setting switch
+        {
+            NotificationSetting.Enabled => "已启用",
+            NotificationSetting.DisabledForApplication => "已关闭(应用级)",
+            NotificationSetting.DisabledForUser => "已关闭(用户级)",
+            NotificationSetting.DisabledByGroupPolicy => "已关闭(组策略)",
+            NotificationSetting.DisabledByManifest => "已关闭(清单)",
+            null => "不可用",
+            _ => setting.ToString()!,
+        };
+    }
+
+    /// <summary>读取系统通知设置;平台不支持或异常时返回 null</summary>
+    private static NotificationSetting? GetSetting()
+    {
+        if (_unavailable) return null;
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063)) return null;
+
         try
         {
             EnsureRegistered();
-            var notifier = ToastNotificationManager.CreateToastNotifier(Aumid);
-            return notifier.Setting switch
-            {
-                NotificationSetting.Enabled => "已启用",
-                NotificationSetting.DisabledForApplication => "已关闭(应用级)",
-                NotificationSetting.DisabledForUser => "已关闭(用户级)",
-                NotificationSetting.DisabledByGroupPolicy => "已关闭(组策略)",
-                NotificationSetting.DisabledByManifest => "已关闭(清单)",
-                _ => notifier.Setting.ToString(),
-            };
+            return ToastNotificationManager.CreateToastNotifier(Aumid).Setting;
         }
-        catch (Exception ex)
+        catch
         {
-            return $"不可用:{ex.Message}";
+            return null;
         }
     }
 

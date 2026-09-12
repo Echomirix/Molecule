@@ -187,13 +187,22 @@ public partial class FullscreenPlayer : Window
     }
 
     /// <summary>
-    ///     双击收起:淡出全屏广播 + 发一条 Windows 原生通知展示本次内容。
-    ///     返回是否成功;通知发送失败时不做任何收起动作,由调用方保持原状。
+    ///     双击收起:先淡出全屏广播,等窗口真正隐藏后再发 Windows 原生通知。
+    ///
+    ///     顺序很关键:S 端播报时是"无边框 + 铺满屏幕 + 隐藏任务栏"的窗口,
+    ///     会被 Windows 判定为全屏应用,而专注助手的"全屏时"自动规则会在此刻
+    ///     抑制通知 —— 实测表现就是"不播报时通知能弹,一播报怎么都不弹"。
+    ///     所以必须先收起画面、退出全屏状态,再发通知。
+    ///
+    ///     返回是否受理本次双击;通知被系统关闭时不做任何收起动作,保持全屏广播。
     /// </summary>
     private bool DismissToToast()
     {
         var call = _currentCall;
         if (call == null) return false;
+
+        // 只做可用性检查(不真发):不可用就当作没双击,继续全屏广播
+        if (!NativeToast.IsAvailable()) return false;
 
         var title = call.IsNotice ? "教室通知" : "呼叫学生";
         var body = call.IsNotice
@@ -201,12 +210,19 @@ public partial class FullscreenPlayer : Window
             : $"{call.StudentName} 请到 {call.Location}"
               + (string.IsNullOrEmpty(call.Reason) ? "" : $" · {call.Reason}");
 
-        // 先把通知发出去:发不出去就当作没双击,继续全屏广播
-        if (!NativeToast.TryShow(title, body)) return false;
-
         Win32.SetTaskbarVisible(true); // 先把任务栏还回去
-        BeginDismiss();
+        BeginDismiss();                // 450ms 淡出 + 动画结束时隐藏窗口
+
+        _ = ShowToastAfterDismissAsync(title, body);
         return true;
+    }
+
+    /// <summary>等窗口隐藏(退出全屏应用状态)后再发通知,否则会被系统抑制</summary>
+    private static async Task ShowToastAfterDismissAsync(string title, string body)
+    {
+        // 淡出动画 450ms,再留 350ms 余量确保窗口已隐藏、系统已解除全屏判定
+        await Task.Delay(800);
+        NativeToast.TryShow(title, body);
     }
 
     private async Task AutoCloseAsync(double seconds, CancellationToken token)

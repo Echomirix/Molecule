@@ -1,24 +1,31 @@
 import 'dotenv/config';
 
 export interface Config {
-  port: number;
-  databaseUrl: string;
-  adminInitUser: string;
-  adminInitPass: string;
+    ip: string;
+    port: number;
+    databaseUrl: string;
+    adminInitUser: string;
+    adminInitPass: string;
+    devMode: boolean;
+    clientDevUrl: string;
 }
 
 function requireEnv(name: string, fallback?: string): string {
-  const v = process.env[name];
-  if (v !== undefined && v !== '') return v;
-  if (fallback !== undefined) return fallback;
-  throw new Error(`缺少环境变量 ${name}`);
+    const v = process.env[name];
+    if (v !== undefined && v !== '') return v;
+    if (fallback !== undefined) return fallback;
+    throw new Error(`缺少环境变量 ${name}`);
 }
 
 export const config: Config = {
-  port: Number(process.env.PORT ?? 3000),
-  databaseUrl: requireEnv('DATABASE_URL', 'postgres://postgres:postgres@localhost:5432/callsystem'),
-  adminInitUser: requireEnv('ADMIN_INIT_USER', 'admin'),
-  adminInitPass: requireEnv('ADMIN_INIT_PASS', 'change-me-please'),
+    ip: requireEnv('IP', '0.0.0.0'),
+    port: Number(process.env.PORT ?? 3000),
+    databaseUrl: requireEnv('DATABASE_URL', 'postgres://postgres:postgres@localhost:5432/callsystem'),
+    adminInitUser: requireEnv('ADMIN_INIT_USER', 'admin'),
+    adminInitPass: requireEnv('ADMIN_INIT_PASS', 'change-me-please'),
+    // DEV=1 由 scripts/dev.mjs 注入:开发模式下不托管 public/ 构建产物,页面跳转到 Vite dev server
+    devMode: process.env.DEV === '1',
+    clientDevUrl: requireEnv('CLIENT_DEV_URL', 'http://localhost:5173'),
 };
 
 // 业务常量(与方案 §8.2 等对应)

@@ -167,12 +167,15 @@ async function addPreset() {
   }
 }
 
-// 退出
-async function logout() {
-  try {
-    await api('/api/auth/session', {method: 'DELETE', kind: 'teacher'});
-  } catch { /* ignore */
-  }
+// 退出(取消本机绑定)
+function logout() {
+  // 先把吊销请求发出去(token 此刻还在,api 会在返回 Promise 前同步发起 fetch),
+  // 再立刻清理本地状态并跳转 —— 退出是本地行为,不能由网络决定。
+  // 原实现把 clearAuth/reload 放在 await 之后:网络慢或服务器不可达时会一直
+  // 停在设置页、没有任何反馈,看起来就是"点了没反应"。
+  api('/api/auth/session', {method: 'DELETE', kind: 'teacher', keepalive: true})
+    .catch(() => { /* 吊销失败不影响本地退出 */
+    });
   disconnectWs();
   clearAuth();
   location.reload();

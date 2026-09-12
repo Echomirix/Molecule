@@ -41,6 +41,8 @@ interface RequestOptions {
     body?: unknown;
     kind?: TokenKind;
     onUnauthorized?: () => void;
+    /** 页面即将卸载时仍要把请求发出去(如退出登录的 token 吊销) */
+    keepalive?: boolean;
 }
 
 /** 按路径推断默认 token:/api/admin/* 用管理员 token,其余(教师端)用 teacher_token。
@@ -50,7 +52,7 @@ function defaultKind(path: string): TokenKind {
 }
 
 export async function api<T = any>(path: string, opts: RequestOptions = {}): Promise<T> {
-    const {method = 'GET', body, kind = defaultKind(path), onUnauthorized} = opts;
+    const {method = 'GET', body, kind = defaultKind(path), onUnauthorized, keepalive} = opts;
     const headers: Record<string, string> = {};
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const token = getToken(kind);
@@ -60,6 +62,7 @@ export async function api<T = any>(path: string, opts: RequestOptions = {}): Pro
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        keepalive,
     });
 
     if (res.status === 401 && onUnauthorized) {

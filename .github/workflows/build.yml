@@ -1,0 +1,130 @@
+name: build
+
+# 提交 / PR / 手动触发时自动构建,产出两个可直接分发的包:
+#   server    —— Node 服务 + C 端与电教后台前端(server 启动即托管 client 构建产物)
+#   s-client  —— Windows 端教室播放器(win-x64 自包含单文件)
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # ---------------------------- server(含 client 前端) ----------------------------
+  server:
+    name: server(含 client 前端)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
+
+      # vite outDir = ../server/public,所以必须先构建前端,server 才能托管到最新页面
+      - name: 构建 client(产物输出到 server/public)
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+
+      # npm test = npm run build(tsc)+ crypto/middleware/utils 单元测试(不依赖数据库)
+      - name: 构建 server 并运行单元测试
+        working-directory: server
+        run: |
+          npm ci
+          npm test
+
+      - name: 精简为生产依赖
+        working-directory: server
+        run: npm prune --omit=dev
+
+      - name: 组装发布目录
+        run: |
+          set -euo pipefail
+          rm -rf publish/server
+          mkdir -p publish/server/src
+          cp -r server/dist publish/server/dist
+          cp -r server/public publish/server/public
+          cp -r server/node_modules publish/server/node_modules
+          cp server/src/schema.sql publish/server/src/schema.sql
+          cp server/package.json server/package-lock.json publish/server/
+          cp server/.env.example publish/server/.env.example
+          cat > "publish/server/部署说明.txt" <<'EOF'
+          教室呼叫系统 —— 服务器端
+
+          目录内容:
+            dist/            Node 服务(已编译,入口 index.js)
+            public/          C 端 PWA 与电教后台前端(vite 构建产物)
+            src/schema.sql   数据库表结构
+            node_modules/    生产依赖
+            .env.example     环境变量样例
+
+          部署步骤:
+            1. 安装 PostgreSQL 16,创建数据库(默认名 callsystem)
+            2. 复制 .env.example 为 .env,按需修改
+               PORT / DATABASE_URL / ADMIN_INIT_USER / ADMIN_INIT_PASS
+            3. 初始化表结构:node dist/migrate.js
+            4. 启动:npm start(等价于 node dist/index.js)
+            5. 访问:
+                 http://<主机>:3000         C 端(教师端,手机浏览器打开)
+                 http://<主机>:3000/admin   电教后台
+
+          注意事项:
+            - 首次启动会用 ADMIN_INIT_USER / ADMIN_INIT_PASS 创建管理员,请及时修改默认口令
+            - 本包已精简 devDependencies,迁移请用 node dist/migrate.js
+              (npm run migrate 会先调用 tsc,缺少 typescript 会失败)
+            - S 端需在设置窗口里填写本服务器地址(ws://<主机>:3000)
+          EOF
+          ls -la publish/server
+
+      - name: 上传 server 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: server
+          path: publish/server
+          include-hidden-files: true
+          if-no-files-found: error
+
+  # ---------------------------- s-client(Windows 端) ----------------------------
+  s-client:
+    name: s-client(Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 准备 .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+          cache: true
+          cache-dependency-path: s-client/SClient.csproj
+
+      # csproj 已设 PublishSingleFile / SelfContained / RuntimeIdentifier=win-x64,
+      # 这里显式声明一遍是为了让 workflow 自身可读;-o 直接输出到发布目录,省去复制
+      - name: 发布 win-x64 自包含单文件
+        run: dotnet publish s-client/SClient.csproj -c Release -r win-x64 --self-contained true -o publish/s-client
+
+      - name: 上传 s-client 产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: s-client
+          path: publish/s-client
+          if-no-files-found: error

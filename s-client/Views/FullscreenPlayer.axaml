@@ -114,11 +114,17 @@
                         HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
 
-                <!-- 通知正文 -->
+                <!-- 通知正文。
+                     显式指定中文字体:否则中文字形靠 fallback 渲染,测量宽度与渲染宽度可能不一致,
+                     会导致行尾文字被裁掉、整体偏移(看起来"不居中")。
+                     MaxWidth + HorizontalAlignment 双保险:不依赖父 StackPanel 的测量传递。
+                     字号由代码按文本长度分档设置(见 NoticeFontSize),避免长通知撑出屏幕。 -->
                 <TextBlock x:Name="NoticeText" Text=""
                            FontSize="64" FontWeight="Bold"
+                           FontFamily="Microsoft YaHei UI, Microsoft YaHei, Segoe UI"
                            Foreground="{StaticResource WhiteBrush}"
-                           TextWrapping="Wrap" TextAlignment="Center" />
+                           TextWrapping="Wrap" TextAlignment="Center"
+                           HorizontalAlignment="Center" MaxWidth="1400" />
 
                 <!-- 发送者 -->
                 <TextBlock x:Name="NoticeFromText" Text=""

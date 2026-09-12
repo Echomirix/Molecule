@@ -25,14 +25,15 @@ const statusText: Record<string, string> = {
   pending: '反悔中', queued: '待播', playing: '播放中',
 };
 
-async function load() {
+/** @param silent 轮询兜底调用时为 true:失败不弹 toast,避免弱网时刷屏 */
+async function load(silent = false) {
   const cid = currentClassroom.value?.classid;
   if (!cid) return;
   try {
     const r = await api<{ items: Call[] }>(`/api/calls/queue?classid=${cid}`, {kind: 'teacher'});
     items.value = r.items;
   } catch (e: any) {
-    toast(e.message ?? '加载失败', 'error');
+    if (!silent) toast(e.message ?? '加载失败', 'error');
   } finally {
     loading.value = false;
   }
@@ -60,11 +61,21 @@ const off = onWsMessage((msg) => {
   if (msg.type === 'queue.updated') load();
 });
 
+// 兜底轮询:WebSocket 推送在断线重连/弱网期间可能丢失,定时重查保证队列状态不会卡住
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+
 onMounted(() => {
   load();
   connectWs();
+  pollTimer = setInterval(() => {
+    if (!document.hidden) load(true);
+  }, 5000);
 });
-onBeforeUnmount(() => off());
+onBeforeUnmount(() => {
+  off();
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
+});
 watch(() => currentClassroom.value?.classid, () => {
   loading.value = true;
   load();

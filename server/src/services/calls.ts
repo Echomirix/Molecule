@@ -81,7 +81,9 @@ export async function recoverPending(): Promise<void> {
            AND pending_expire_at <= now() RETURNING *`,
     );
     for (const r of expired) {
-        broadcastCallCreated(rowToCall(r));
+        const call = rowToCall(r);
+        broadcastCallCreated(call);
+        broadcastQueueUpdated(call.classid);
     }
     // 未到期 -> 重设定时器
     const {rows: pending} = await pool.query(
@@ -249,13 +251,18 @@ export async function markPlaying(callId: string, classid: string): Promise<void
 
 /** S 端上报:播报完成 */
 export async function markPlayed(callId: string, classid: string): Promise<void> {
+    // 条件放宽到 ('playing','queued'):
+    // S 端的 call.playing 上报可能因 WebSocket 未就绪而丢失(ServerClient 会静默返回),
+    // 此时服务端仍认为该条是 queued。若这里严格要求 status='playing',
+    // 播完的呼叫就既不更新也不广播,永远停在"待播" —— 这正是"队列不更新,
+    // 只有发下一条广播时才刷新"的成因。S 端明确报了 played,就应当落库并广播。
     const {rows} = await pool.query(
         `UPDATE calls
          SET status = 'played',
              played_at = now()
          WHERE id = $1
            AND classid = $2
-           AND status = 'playing' RETURNING classid`,
+           AND status IN ('playing', 'queued') RETURNING classid`,
         [callId, classid],
     );
     if (rows.length > 0) broadcastQueueUpdated(rows[0].classid);
@@ -263,25 +270,30 @@ export async function markPlayed(callId: string, classid: string): Promise<void>
 
 /** S 端上线:重置该教室所有 playing -> queued(防崩溃遗留卡死) */
 export async function resetPlayingOnConnect(classid: string): Promise<void> {
-    await pool.query(
+    const {rowCount} = await pool.query(
         `UPDATE calls
          SET status = 'queued'
          WHERE classid = $1
            AND status = 'playing'`,
         [classid],
     );
+    // 播放中的条目被退回队列,C 端显示也要跟着变
+    if ((rowCount ?? 0) > 0) broadcastQueueUpdated(classid);
 }
 
 /** playing 超时回退:30 秒未确认 played -> queued(方案 §6) */
 export async function recoverPlayingTimeout(): Promise<number> {
-    const {rowCount} = await pool.query(
+    const {rows} = await pool.query(
         `UPDATE calls
          SET status = 'queued'
          WHERE status = 'playing'
            AND pushed_at IS NOT NULL
-           AND now() - pushed_at > interval '30 seconds'`,
+           AND now() - pushed_at > interval '30 seconds'
+         RETURNING classid`,
     );
-    return rowCount ?? 0;
+    // 回退会让条目重新出现在 C 端队列里,逐教室广播
+    for (const r of rows) broadcastQueueUpdated(r.classid);
+    return rows.length;
 }
 
 /** 30 天历史清理(仅已播/已撤销) */

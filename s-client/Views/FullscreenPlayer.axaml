@@ -100,38 +100,36 @@
                 </StackPanel>
             </Viewbox>
 
-            <!-- 通知模式(与呼叫模式互斥) -->
-            <StackPanel x:Name="NoticePanel" IsVisible="False"
-                        VerticalAlignment="Center" HorizontalAlignment="Center"
-                        Spacing="28" MaxWidth="1400" Margin="72">
-                <Border Width="88" Height="88" CornerRadius="44"
-                        Background="{StaticResource IconBackgroundBrush}"
-                        HorizontalAlignment="Center">
-                    <Path
-                        Data="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.07-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9v6h4l5 5V4L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"
-                        Fill="{StaticResource WhiteBrush}"
-                        Width="40" Height="40" Stretch="Uniform"
-                        HorizontalAlignment="Center" VerticalAlignment="Center" />
-                </Border>
+            <!-- 通知模式(与呼叫模式互斥)。
+                 与呼叫模式一致:内部面板宽度写死 1400,外层 Viewbox 等比缩放。
+                 这样排版完全确定 —— 文本必然按 1400 宽度换行(不依赖测量传递,不会偏右),
+                 通知再长也只是整体缩小,绝不会被裁掉。StretchDirection=DownOnly 保证大屏不放大。 -->
+            <Viewbox x:Name="NoticePanel" IsVisible="False"
+                     Stretch="Uniform" StretchDirection="DownOnly">
+                <StackPanel Width="1400" Margin="72" Spacing="28">
+                    <Border Width="88" Height="88" CornerRadius="44"
+                            Background="{StaticResource IconBackgroundBrush}"
+                            HorizontalAlignment="Center">
+                        <Path
+                            Data="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.07-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9v6h4l5 5V4L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"
+                            Fill="{StaticResource WhiteBrush}"
+                            Width="40" Height="40" Stretch="Uniform"
+                            HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
 
-                <!-- 通知正文。
-                     显式指定中文字体:否则中文字形靠 fallback 渲染,测量宽度与渲染宽度可能不一致,
-                     会导致行尾文字被裁掉、整体偏移(看起来"不居中")。
-                     MaxWidth + HorizontalAlignment 双保险:不依赖父 StackPanel 的测量传递。
-                     字号由代码按文本长度分档设置(见 NoticeFontSize),避免长通知撑出屏幕。 -->
-                <TextBlock x:Name="NoticeText" Text=""
-                           FontSize="64" FontWeight="Bold"
-                           FontFamily="Microsoft YaHei UI, Microsoft YaHei, Segoe UI"
-                           Foreground="{StaticResource WhiteBrush}"
-                           TextWrapping="Wrap" TextAlignment="Center"
-                           HorizontalAlignment="Center" MaxWidth="1400" />
+                    <!-- 通知正文:固定 1400 宽内换行,靠 TextAlignment 居中 -->
+                    <TextBlock x:Name="NoticeText" Text=""
+                               FontSize="64" FontWeight="Bold"
+                               Foreground="{StaticResource WhiteBrush}"
+                               TextWrapping="Wrap" TextAlignment="Center" />
 
-                <!-- 发送者 -->
-                <TextBlock x:Name="NoticeFromText" Text=""
-                           FontSize="{StaticResource TeacherFontSize}"
-                           Foreground="{StaticResource TeacherForegroundBrush}"
-                           HorizontalAlignment="Center" />
-            </StackPanel>
+                    <!-- 发送者 -->
+                    <TextBlock x:Name="NoticeFromText" Text=""
+                               FontSize="{StaticResource TeacherFontSize}"
+                               Foreground="{StaticResource TeacherForegroundBrush}"
+                               HorizontalAlignment="Center" />
+                </StackPanel>
+            </Viewbox>
         </Grid>
     </Grid>
 </Window>

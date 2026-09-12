@@ -97,20 +97,6 @@ public partial class FullscreenPlayer : Window
         t.ScaleY = 0;
     }
 
-    /// <summary>
-    /// 通知正文字号:教师端输入上限 500 字,固定 64px 时 500 字需要约 24 行(≈1900px),
-    /// 会超出屏幕高度导致上下被裁。这里按长度分档缩小字号,保证整段内容能完整放进画面。
-    /// </summary>
-    private static double NoticeFontSize(int length) => length switch
-    {
-        <= 40 => 64,
-        <= 80 => 52,
-        <= 140 => 42,
-        <= 220 => 34,
-        <= 320 => 28,
-        _ => 24,
-    };
-
     public void Play(PlaybackRequest req)
     {
         Dispatcher.UIThread.Post(() =>
@@ -126,8 +112,8 @@ public partial class FullscreenPlayer : Window
             TeacherText.Text = string.IsNullOrEmpty(req.Call.TeacherName) ? "" : $"{req.Call.TeacherName}呼叫";
 
             // 通知模式内容
+            // 字号固定 64,超长通知由外层 Viewbox 等比缩小(见 axaml),不再按长度分档
             NoticeText.Text = req.Call.Content;
-            NoticeText.FontSize = NoticeFontSize(req.Call.Content.Length);
             NoticeFromText.Text = string.IsNullOrEmpty(req.Call.TeacherName) ? "" : $"{req.Call.TeacherName} · 通知";
 
             // 两种版式互斥

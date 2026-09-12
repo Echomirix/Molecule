@@ -82,19 +82,27 @@ public static class NativeToast
 
     /// <summary>
     /// 构造 toast XML。
+    ///
+    /// 模板必须用 ToastGeneric:ToastText01/02 是 Windows 8 时代的旧模板,
+    /// 在 scenario="reminder" 的"提醒"渲染路径下取不到 <text> 文本,
+    /// 通知会退化成系统占位文案(中文显示为"新通知",英文为 "New notification")。
+    /// ToastGeneric 是 Windows 10/11 的现行模板,<text> 按出现顺序即为标题、正文。
+    ///
     /// scenario="reminder":不折叠、可穿透专注助手;声音显式指定为普通通知音(只响一次),
-    /// 因为 reminder 默认音更长更响。停留问题由此处的定时收起解决。
+    /// 因为 reminder 默认音更长更响。停留问题由 ScheduleHide 的定时收起解决。
     /// 注意:ToastNotification.Scenario 属性及其 ToastScenario 枚举在 CsWinRT 投影中不可用,
     /// 只能通过 XML 属性设置。
     /// </summary>
     private static Windows.Data.Xml.Dom.XmlDocument BuildContent(string title, string body)
     {
+        // <audio> 在 Windows 10/11 schema 中只支持 src / loop / silent,
+        // 这里只给 src(旧写法里的 sound="Default" 是遗留属性,已移除)
         var xml = "<toast scenario=\"reminder\">"
-                  + "<visual><binding template=\"ToastText02\">"
-                  + $"<text id=\"1\">{SecurityElement.Escape(title)}</text>"
-                  + $"<text id=\"2\">{SecurityElement.Escape(body)}</text>"
+                  + "<visual><binding template=\"ToastGeneric\">"
+                  + $"<text>{SecurityElement.Escape(title)}</text>"
+                  + $"<text>{SecurityElement.Escape(body)}</text>"
                   + "</binding></visual>"
-                  + "<audio src=\"ms-winsoundevent:Notification.Default\" sound=\"Default\"/>"
+                  + "<audio src=\"ms-winsoundevent:Notification.Default\"/>"
                   + "</toast>";
 
         var doc = new Windows.Data.Xml.Dom.XmlDocument();

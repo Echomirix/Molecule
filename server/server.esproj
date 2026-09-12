@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.VisualStudio.JavaScript.Sdk/1.0.2752196">
+    <PropertyGroup>
+        <!-- dotnet run / F5:npm start 启动 HTTP + WebSocket 服务器(监听 0.0.0.0:3000) -->
+        <StartupCommand>npm run dev</StartupCommand>
+
+        <!-- 构建:tsc 把 TypeScript 编译到 dist/ -->
+        <BuildCommand>npm run build</BuildCommand>
+
+        <!-- 测试:node:test 单元测试(脚本内部会先 build) -->
+        <TestCommand>npm test</TestCommand>
+
+        <!-- npm start 依赖 dist/,因此构建时执行构建脚本 -->
+        <ShouldRunBuildScript>true</ShouldRunBuildScript>
+    </PropertyGroup>
+</Project>

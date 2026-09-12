@@ -18,6 +18,10 @@ s-client/obj/
 s-client/*.user
 *.suo
 
+# .esproj(JavaScript 项目系统)中间产物
+client/obj/
+server/obj/
+
 # 环境变量 / 密钥
 .env
 .env.*
@@ -30,6 +34,7 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
+.vs/
 .codewhale/
 *.png
 *.jpg

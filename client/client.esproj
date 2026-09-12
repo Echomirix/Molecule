@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.VisualStudio.JavaScript.Sdk/1.0.2752196">
+    <PropertyGroup>
+        <!-- dotnet run / F5:启动 Vite 开发服务器(按 vite.config.ts 把 /api、/ws 代理到 127.0.0.1:3000) -->
+        <StartupCommand>npm run dev</StartupCommand>
+
+        <!-- 构建:Vite 生产构建,产物由 vite.config.ts 输出到 ../server/public,再由中心服务器托管 -->
+        <BuildCommand>npm run build</BuildCommand>
+
+        <!-- 生产产物目录,与 vite.config.ts 的 outDir 保持一致 -->
+        <BuildOutputFolder>$(MSBuildProjectDirectory)\..\server\public</BuildOutputFolder>
+
+        <!-- 构建产物即部署所需的静态资源,因此构建时执行构建脚本 -->
+        <ShouldRunBuildScript>true</ShouldRunBuildScript>
+    </PropertyGroup>
+</Project>

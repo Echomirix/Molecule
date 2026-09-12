@@ -1,6 +1,6 @@
-<script setup lang="ts">
-import { ref } from 'vue';
-import { api, setToken } from '../lib/api';
+<script lang="ts" setup>
+import {ref} from 'vue';
+import {api, setToken} from '../lib/api';
 
 const emit = defineEmits<{ (e: 'login'): void }>();
 
@@ -21,7 +21,7 @@ async function doLogin() {
   try {
     const res = await api<{ admin_token: string; must_change_password: boolean }>('/api/admin/login', {
       method: 'POST',
-      body: { username: username.value, password: password.value },
+      body: {username: username.value, password: password.value},
       kind: 'admin',
     });
     setToken('admin', res.admin_token);
@@ -45,7 +45,7 @@ async function doChangePassword() {
   }
   loading.value = true;
   try {
-    await api('/api/admin/password', { method: 'POST', body: { new_password: newPassword.value } });
+    await api('/api/admin/password', {method: 'POST', body: {new_password: newPassword.value}});
     mustChange.value = false;
     emit('login');
   } catch (e: any) {
@@ -59,28 +59,29 @@ async function doChangePassword() {
 <template>
   <div class="login-card card">
     <div class="logo">
-      <i class="fa-solid fa-bullhorn" />
+      <i class="fa-solid fa-bullhorn"/>
     </div>
     <h1 class="login-title">电教后台</h1>
     <p class="caption" style="text-align: center; margin-bottom: 24px">教室呼叫系统 · 管理控制台</p>
 
     <template v-if="!mustChange">
-      <input v-model="username" class="field" type="text" placeholder="用户名" autocomplete="username" />
+      <input v-model="username" autocomplete="username" class="field" placeholder="用户名" type="text"/>
       <input
-        v-model="password" class="field" type="password" placeholder="密码"
-        autocomplete="current-password" style="margin-top: 12px"
-        @keyup.enter="doLogin"
+          v-model="password" autocomplete="current-password" class="field" placeholder="密码"
+          style="margin-top: 12px" type="password"
+          @keyup.enter="doLogin"
       />
-      <button class="btn btn-primary" style="width: 100%; margin-top: 20px" :disabled="loading" @click="doLogin">
+      <button :disabled="loading" class="btn btn-primary" style="width: 100%; margin-top: 20px" @click="doLogin">
         {{ loading ? '登录中…' : '登录' }}
       </button>
     </template>
 
     <template v-else>
       <p class="notice">首次登录需修改初始密码</p>
-      <input v-model="newPassword" class="field" type="password" placeholder="新密码(至少 8 位,含字母和数字)"
-        @keyup.enter="doChangePassword" />
-      <button class="btn btn-primary" style="width: 100%; margin-top: 20px" :disabled="loading" @click="doChangePassword">
+      <input v-model="newPassword" class="field" placeholder="新密码(至少 8 位,含字母和数字)" type="password"
+             @keyup.enter="doChangePassword"/>
+      <button :disabled="loading" class="btn btn-primary" style="width: 100%; margin-top: 20px"
+              @click="doChangePassword">
         {{ loading ? '提交中…' : '修改并进入' }}
       </button>
     </template>
@@ -98,16 +99,27 @@ async function doChangePassword() {
   display: flex;
   flex-direction: column;
 }
+
 .logo {
-  width: 72px; height: 72px;
+  width: 72px;
+  height: 72px;
   border-radius: 20px;
   background: var(--blue);
   color: #fff;
   font-size: 32px;
-  display: flex; align-items: center; justify-content: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   margin: 0 auto 20px;
 }
-.login-title { font-size: 24px; font-weight: 700; text-align: center; letter-spacing: -0.01em; }
+
+.login-title {
+  font-size: 24px;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: -0.01em;
+}
+
 .notice {
   font-size: 14px;
   color: var(--orange);
@@ -116,6 +128,7 @@ async function doChangePassword() {
   border-radius: var(--radius-sm);
   margin-bottom: 12px;
 }
+
 .error {
   margin-top: 14px;
   font-size: 14px;

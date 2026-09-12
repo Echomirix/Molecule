@@ -1,13 +1,15 @@
-<script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
-import { api } from '../lib/api';
-import { store, currentClassroom } from '../lib/store';
-import { toast } from '../lib/toast';
-import { connectWs, onWsMessage } from '../lib/ws';
+<script lang="ts" setup>
+import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {api} from '../lib/api';
+import {currentClassroom, store} from '../lib/store';
+import {toast} from '../lib/toast';
+import {connectWs, onWsMessage} from '../lib/ws';
 
 interface Call {
   id: string;
+  kind: string;          // call=呼叫学生,notice=通知
   student_name: string;
+  content: string;
   reason: string;
   location: string;
   teacher_name: string;
@@ -27,7 +29,7 @@ async function load() {
   const cid = currentClassroom.value?.classid;
   if (!cid) return;
   try {
-    const r = await api<{ items: Call[] }>(`/api/calls/queue?classid=${cid}`, { kind: 'teacher' });
+    const r = await api<{ items: Call[] }>(`/api/calls/queue?classid=${cid}`, {kind: 'teacher'});
     items.value = r.items;
   } catch (e: any) {
     toast(e.message ?? '加载失败', 'error');
@@ -42,7 +44,7 @@ function isMine(c: Call): boolean {
 
 async function cancel(c: Call) {
   try {
-    await api(`/api/calls/${c.id}`, { method: 'DELETE', kind: 'teacher' });
+    await api(`/api/calls/${c.id}`, {method: 'DELETE', kind: 'teacher'});
     toast('已撤销', 'info');
     load();
   } catch (e: any) {
@@ -51,7 +53,7 @@ async function cancel(c: Call) {
 }
 
 function fmt(t: string) {
-  return new Date(t).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  return new Date(t).toLocaleTimeString('zh-CN', {hour: '2-digit', minute: '2-digit'});
 }
 
 const off = onWsMessage((msg) => {
@@ -63,7 +65,10 @@ onMounted(() => {
   connectWs();
 });
 onBeforeUnmount(() => off());
-watch(() => currentClassroom.value?.classid, () => { loading.value = true; load(); });
+watch(() => currentClassroom.value?.classid, () => {
+  loading.value = true;
+  load();
+});
 
 const hasPending = computed(() => items.value.some((i) => i.status === 'pending'));
 </script>
@@ -77,18 +82,22 @@ const hasPending = computed(() => items.value.some((i) => i.status === 'pending'
 
     <div v-if="loading" class="empty">加载中…</div>
     <div v-else-if="items.length === 0" class="empty">
-      <i class="fa-solid fa-inbox empty-icon" />
+      <i class="fa-solid fa-inbox empty-icon"/>
       <p>队列为空</p>
     </div>
     <div v-else class="list">
       <div v-for="c in items" :key="c.id" class="card item">
         <div class="item-main">
           <div class="item-head">
-            <span class="item-name">{{ c.student_name }}</span>
-            <span class="badge" :class="`st-${c.status}`">{{ statusText[c.status] || c.status }}</span>
+            <span class="item-name">
+              <i v-if="c.kind === 'notice'"
+                 class="fa-solid fa-bullhorn kind-icon"/>{{ c.kind === 'notice' ? '通知' : c.student_name }}
+            </span>
+            <span :class="`st-${c.status}`" class="badge">{{ statusText[c.status] || c.status }}</span>
           </div>
-          <div class="item-meta">
-            <i class="fa-solid fa-location-dot" /> {{ c.location }}
+          <div v-if="c.kind === 'notice'" class="item-meta notice-text">{{ c.content }}</div>
+          <div v-else class="item-meta">
+            <i class="fa-solid fa-location-dot"/> {{ c.location }}
             <template v-if="c.reason"> · {{ c.reason }}</template>
           </div>
           <div class="item-foot">
@@ -104,29 +113,115 @@ const hasPending = computed(() => items.value.some((i) => i.status === 'pending'
 </template>
 
 <style scoped>
-.queue-page { padding: 0 16px; }
-.page-head { padding: 20px 0 12px; }
-.page-head .title { margin-bottom: 2px; }
-.list { display: flex; flex-direction: column; gap: 12px; }
-.item { display: flex; align-items: center; padding: 14px 16px; gap: 12px; }
-.item-main { flex: 1; min-width: 0; }
-.item-head { display: flex; align-items: center; gap: 10px; }
-.item-name { font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
-.item-meta { font-size: 14px; color: var(--text-secondary); margin-top: 2px; }
-.item-foot { margin-top: 6px; }
-.badge { font-size: 11px; padding: 2px 10px; border-radius: 999px; background: var(--fill); color: var(--text-secondary); }
-.st-queued { background: rgba(10,132,255,0.12); color: var(--blue); }
-.st-playing { background: rgba(255,149,0,0.14); color: var(--orange); }
-.st-pending { background: rgba(142,142,147,0.16); color: var(--text-secondary); }
+.queue-page {
+  padding: 0 16px;
+}
+
+.page-head {
+  padding: 20px 0 12px;
+}
+
+.page-head .title {
+  margin-bottom: 2px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  padding: 14px 16px;
+  gap: 12px;
+}
+
+.item-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.item-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.item-name {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.item-meta {
+  font-size: 14px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.notice-text {
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.kind-icon {
+  color: var(--blue);
+  margin-right: 6px;
+  font-size: 15px;
+}
+
+.item-foot {
+  margin-top: 6px;
+}
+
+.badge {
+  font-size: 11px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--text-secondary);
+}
+
+.st-queued {
+  background: rgba(10, 132, 255, 0.12);
+  color: var(--blue);
+}
+
+.st-playing {
+  background: rgba(255, 149, 0, 0.14);
+  color: var(--orange);
+}
+
+.st-pending {
+  background: rgba(142, 142, 147, 0.16);
+  color: var(--text-secondary);
+}
+
 .cancel-btn {
   flex-shrink: 0;
-  background: rgba(255,59,48,0.1);
+  background: rgba(255, 59, 48, 0.1);
   color: var(--red);
   font-weight: 600;
   padding: 8px 16px;
   border-radius: 999px;
 }
-.cancel-btn:active { transform: scale(0.94); }
-.empty { text-align: center; color: var(--text-tertiary); padding: 60px 0; }
-.empty-icon { font-size: 44px; color: var(--gray-4); margin-bottom: 12px; display: block; }
+
+.cancel-btn:active {
+  transform: scale(0.94);
+}
+
+.empty {
+  text-align: center;
+  color: var(--text-tertiary);
+  padding: 60px 0;
+}
+
+.empty-icon {
+  font-size: 44px;
+  color: var(--gray-4);
+  margin-bottom: 12px;
+  display: block;
+}
 </style>

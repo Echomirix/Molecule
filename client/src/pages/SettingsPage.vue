@@ -1,9 +1,9 @@
-<script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
-import { api } from '../lib/api';
-import { store, currentClassroom, setCurrentClassid, clearAuth } from '../lib/store';
-import { toast } from '../lib/toast';
-import { disconnectWs } from '../lib/ws';
+<script lang="ts" setup>
+import {computed, onMounted, ref} from 'vue';
+import {api} from '../lib/api';
+import {clearAuth, currentClassroom, store} from '../lib/store';
+import {toast} from '../lib/toast';
+import {disconnectWs} from '../lib/ws';
 import Modal from '../components/Modal.vue';
 
 // 名单
@@ -27,34 +27,47 @@ const cid = computed(() => currentClassroom.value?.classid ?? '');
 
 async function loadStudents() {
   if (!cid.value) return;
-  const r = await api<{ items: { id: number; name: string }[] }>(`/api/students?classid=${cid.value}`, { kind: 'teacher' });
+  const r = await api<{
+    items: { id: number; name: string }[]
+  }>(`/api/students?classid=${cid.value}`, {kind: 'teacher'});
   students.value = r.items;
 }
+
 async function loadPresets() {
   if (!cid.value) return;
   const [r, l] = await Promise.all([
-    api<{ items: { value: string }[] }>(`/api/presets?classid=${cid.value}&kind=reason`, { kind: 'teacher' }).then((x) => x.items.map((i) => i.value)),
-    api<{ items: { value: string }[] }>(`/api/presets?classid=${cid.value}&kind=location`, { kind: 'teacher' }).then((x) => x.items.map((i) => i.value)),
+    api<{
+      items: { value: string }[]
+    }>(`/api/presets?classid=${cid.value}&kind=reason`, {kind: 'teacher'}).then((x) => x.items.map((i) => i.value)),
+    api<{
+      items: { value: string }[]
+    }>(`/api/presets?classid=${cid.value}&kind=location`, {kind: 'teacher'}).then((x) => x.items.map((i) => i.value)),
   ]);
   reasonPresets.value = r;
   locationPresets.value = l;
 }
-onMounted(() => { loadStudents(); loadPresets(); });
+
+onMounted(() => {
+  loadStudents();
+  loadPresets();
+});
 
 // 名单操作
 async function addStudent() {
-  await api('/api/students', { method: 'POST', body: { classid: cid.value, name: newStudentName.value }, kind: 'teacher' });
+  await api('/api/students', {method: 'POST', body: {classid: cid.value, name: newStudentName.value}, kind: 'teacher'});
   showAddStudent.value = false;
   newStudentName.value = '';
   toast('已添加', 'success');
   loadStudents();
 }
+
 function confirmRemove(s: { id: number; name: string }) {
   deleteTarget.value = s;
   showDeleteStudent.value = true;
 }
+
 async function doRemoveStudent() {
-  await api(`/api/students/${deleteTarget.value!.id}?classid=${cid.value}`, { method: 'DELETE', kind: 'teacher' });
+  await api(`/api/students/${deleteTarget.value!.id}?classid=${cid.value}`, {method: 'DELETE', kind: 'teacher'});
   showDeleteStudent.value = false;
   toast('已删除', 'success');
   loadStudents();
@@ -67,12 +80,13 @@ function previewImport() {
   const deduped = [...new Set(names)];
   const added = deduped.filter((n) => !existing.has(n)).length;
   const skipped = deduped.length - added;
-  importPreview.value = { added, skipped };
+  importPreview.value = {added, skipped};
 }
+
 async function doImport() {
   const names = importText.value.split('\n').map((s) => s.trim()).filter(Boolean);
   const r = await api<{ added: number; skipped: number }>('/api/students/batch-import', {
-    method: 'POST', body: { classid: cid.value, names }, kind: 'teacher',
+    method: 'POST', body: {classid: cid.value, names}, kind: 'teacher',
   });
   toast(`新增 ${r.added} 人,跳过 ${r.skipped} 个重复`, 'success');
   showImport.value = false;
@@ -83,7 +97,11 @@ async function doImport() {
 
 // 预设操作
 async function addPreset() {
-  await api('/api/presets', { method: 'POST', body: { classid: cid.value, kind: presetKind.value, value: presetValue.value }, kind: 'teacher' });
+  await api('/api/presets', {
+    method: 'POST',
+    body: {classid: cid.value, kind: presetKind.value, value: presetValue.value},
+    kind: 'teacher'
+  });
   showAddPreset.value = false;
   presetValue.value = '';
   toast('已添加预设', 'success');
@@ -93,8 +111,9 @@ async function addPreset() {
 // 退出
 async function logout() {
   try {
-    await api('/api/auth/session', { method: 'DELETE', kind: 'teacher' });
-  } catch { /* ignore */ }
+    await api('/api/auth/session', {method: 'DELETE', kind: 'teacher'});
+  } catch { /* ignore */
+  }
   disconnectWs();
   clearAuth();
   location.reload();
@@ -122,10 +141,17 @@ async function logout() {
     <!-- 授权教室 -->
     <div class="section-label">授权教室</div>
     <div class="group" style="margin: 0 16px">
+      <div v-if="!store.teacher?.classrooms?.length" class="row">
+        <i class="fa-solid fa-circle-exclamation" style="color: #ff9500"/>
+        <span style="color: var(--text-secondary)">尚未授权任何教室,请联系电教管理员</span>
+      </div>
       <label v-for="c in store.teacher?.classrooms" :key="c.classid" class="row" style="cursor: pointer">
-        <i class="fa-solid fa-chalkboard" style="color: var(--text-tertiary)" />
-        <span class="row-title">{{ c.name || c.classid.slice(0, 8) }}</span>
-        <span class="dot" :class="{ on: c.classid === currentClassroom?.classid }" style="margin-left: auto" />
+        <i class="fa-solid fa-chalkboard" style="color: var(--text-tertiary)"/>
+        <div>
+          <div class="row-title">{{ c.name || '未命名教室' }}</div>
+          <div class="caption classid">{{ c.classid }}</div>
+        </div>
+        <span :class="{ on: c.classid === currentClassroom?.classid }" class="dot" style="margin-left: auto"/>
       </label>
     </div>
 
@@ -133,18 +159,18 @@ async function logout() {
     <div class="section-label">学生名单 · {{ students.length }} 人</div>
     <div class="group" style="margin: 0 16px">
       <button class="row" @click="showImport = true">
-        <i class="fa-solid fa-file-import" style="color: var(--blue)" />
+        <i class="fa-solid fa-file-import" style="color: var(--blue)"/>
         <span style="color: var(--blue)">批量导入名单</span>
       </button>
       <button class="row" @click="showAddStudent = true">
-        <i class="fa-solid fa-plus" style="color: var(--blue)" />
+        <i class="fa-solid fa-plus" style="color: var(--blue)"/>
         <span style="color: var(--blue)">添加学生</span>
       </button>
     </div>
     <div v-if="students.length > 0" class="student-chips">
       <span v-for="s in students" :key="s.id" class="chip" @click="confirmRemove(s)">
         {{ s.name }}
-        <i class="fa-solid fa-xmark chip-x" />
+        <i class="fa-solid fa-xmark chip-x"/>
       </span>
     </div>
 
@@ -152,11 +178,11 @@ async function logout() {
     <div class="section-label">预设选项</div>
     <div class="group" style="margin: 0 16px">
       <button class="row" @click="presetKind = 'reason'; showAddPreset = true">
-        <i class="fa-solid fa-plus" style="color: var(--blue)" />
+        <i class="fa-solid fa-plus" style="color: var(--blue)"/>
         <span style="color: var(--blue)">添加原因预设</span>
       </button>
       <button class="row" @click="presetKind = 'location'; showAddPreset = true">
-        <i class="fa-solid fa-plus" style="color: var(--blue)" />
+        <i class="fa-solid fa-plus" style="color: var(--blue)"/>
         <span style="color: var(--blue)">添加地点预设</span>
       </button>
     </div>
@@ -169,7 +195,7 @@ async function logout() {
     <div class="section-label"></div>
     <div class="group" style="margin: 0 16px">
       <button class="row" @click="logout">
-        <i class="fa-solid fa-arrow-right-from-bracket" style="color: var(--red)" />
+        <i class="fa-solid fa-arrow-right-from-bracket" style="color: var(--red)"/>
         <span style="color: var(--red)">退出登录</span>
       </button>
     </div>
@@ -177,32 +203,34 @@ async function logout() {
     <!-- 批量导入弹窗 -->
     <Modal v-model="showImport" title="批量导入名单">
       <p class="caption" style="margin-bottom: 12px">每行一个姓名,自动去重</p>
-      <textarea v-model="importText" class="field import-area" rows="8" placeholder="张三&#10;李四&#10;王五" />
+      <textarea v-model="importText" class="field import-area" placeholder="张三&#10;李四&#10;王五" rows="8"/>
       <div v-if="importPreview" class="preview">
         将新增 <b>{{ importPreview.added }}</b> 人,跳过 <b>{{ importPreview.skipped }}</b> 个重复
       </div>
       <template #footer>
         <button class="btn btn-secondary" @click="showImport = false">取消</button>
-        <button v-if="!importPreview" class="btn btn-primary" :disabled="!importText.trim()" @click="previewImport">预览</button>
+        <button v-if="!importPreview" :disabled="!importText.trim()" class="btn btn-primary" @click="previewImport">
+          预览
+        </button>
         <button v-else class="btn btn-primary" @click="doImport">确认导入</button>
       </template>
     </Modal>
 
     <!-- 添加学生 -->
     <Modal v-model="showAddStudent" title="添加学生">
-      <input v-model="newStudentName" class="field" placeholder="学生姓名" />
+      <input v-model="newStudentName" class="field" placeholder="学生姓名"/>
       <template #footer>
         <button class="btn btn-secondary" @click="showAddStudent = false">取消</button>
-        <button class="btn btn-primary" :disabled="!newStudentName.trim()" @click="addStudent">添加</button>
+        <button :disabled="!newStudentName.trim()" class="btn btn-primary" @click="addStudent">添加</button>
       </template>
     </Modal>
 
     <!-- 添加预设 -->
     <Modal v-model="showAddPreset" :title="presetKind === 'reason' ? '添加原因预设' : '添加地点预设'">
-      <input v-model="presetValue" class="field" :placeholder="presetKind === 'reason' ? '如:订正作业' : '如:教务处'" />
+      <input v-model="presetValue" :placeholder="presetKind === 'reason' ? '如:订正作业' : '如:教务处'" class="field"/>
       <template #footer>
         <button class="btn btn-secondary" @click="showAddPreset = false">取消</button>
-        <button class="btn btn-primary" :disabled="!presetValue.trim()" @click="addPreset">添加</button>
+        <button :disabled="!presetValue.trim()" class="btn btn-primary" @click="addPreset">添加</button>
       </template>
     </Modal>
 
@@ -218,18 +246,55 @@ async function logout() {
 </template>
 
 <style scoped>
-.settings-page { padding-bottom: 24px; }
-.page-head { padding: 20px 16px 8px; }
-.row-title { font-weight: 500; }
-.avatar {
-  width: 48px; height: 48px; border-radius: 50%;
-  background: var(--fill); color: var(--blue);
-  font-size: 20px; font-weight: 600;
-  display: flex; align-items: center; justify-content: center;
+.settings-page {
+  padding-bottom: 24px;
 }
-.dot { width: 12px; height: 12px; border-radius: 50%; background: var(--gray-4); }
-.dot.on { background: var(--blue); }
-.student-chips { padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 8px; }
+
+.page-head {
+  padding: 20px 16px 8px;
+}
+
+.row-title {
+  font-weight: 500;
+}
+
+.classid {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--blue);
+  font-size: 20px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--gray-4);
+}
+
+.dot.on {
+  background: var(--blue);
+}
+
+.student-chips {
+  padding: 12px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
@@ -241,9 +306,30 @@ async function logout() {
   color: var(--text-primary);
   cursor: pointer;
 }
-.chip-x { color: var(--text-tertiary); font-size: 12px; }
-.chip:active { transform: scale(0.95); }
-.preset-area { padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; }
-.import-area { resize: vertical; }
-.preview { margin-top: 12px; font-size: 14px; color: var(--text-secondary); }
+
+.chip-x {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.chip:active {
+  transform: scale(0.95);
+}
+
+.preset-area {
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.import-area {
+  resize: vertical;
+}
+
+.preview {
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
 </style>

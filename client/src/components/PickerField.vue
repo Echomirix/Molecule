@@ -1,12 +1,12 @@
-<script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+<script lang="ts" setup>
+import {computed, onBeforeUnmount, onMounted, ref} from 'vue';
 
 const props = withDefaults(defineProps<{
   modelValue: string;
   options: string[];
   placeholder?: string;
   allowCustom?: boolean;
-}>(), { placeholder: '', allowCustom: true });
+}>(), {placeholder: '', allowCustom: true});
 
 const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>();
 
@@ -26,10 +26,14 @@ function select(o: string) {
   open.value = false;
 }
 
-function onFocus() { open.value = true; }
+function onFocus() {
+  open.value = true;
+}
+
 function onClickOutside(e: MouseEvent) {
   if (root.value && !root.value.contains(e.target as Node)) open.value = false;
 }
+
 onMounted(() => document.addEventListener('click', onClickOutside));
 onBeforeUnmount(() => document.removeEventListener('click', onClickOutside));
 
@@ -42,11 +46,11 @@ function onInput() {
 <template>
   <div ref="root" class="picker">
     <input
-      v-model="query"
-      class="field"
-      :placeholder="placeholder"
-      @focus="onFocus"
-      @input="onInput"
+        v-model="query"
+        :placeholder="placeholder"
+        class="field"
+        @focus="onFocus"
+        @input="onInput"
     />
     <Transition name="pop">
       <div v-if="open && filtered.length > 0" class="dropdown">
@@ -59,19 +63,24 @@ function onInput() {
 </template>
 
 <style scoped>
-.picker { position: relative; }
+.picker {
+  position: relative;
+}
+
 .dropdown {
   position: absolute;
   top: calc(100% + 4px);
-  left: 0; right: 0;
+  left: 0;
+  right: 0;
   max-height: 220px;
   overflow-y: auto;
   background: #fff;
   border-radius: 12px;
-  box-shadow: 0 8px 28px rgba(0,0,0,0.14);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
   z-index: 50;
   padding: 6px;
 }
+
 .option {
   display: block;
   width: 100%;
@@ -80,7 +89,18 @@ function onInput() {
   border-radius: 8px;
   font-size: 16px;
 }
-.option:hover { background: var(--gray-6); }
-.pop-enter-active, .pop-leave-active { transition: opacity 160ms ease, transform 160ms var(--spring); }
-.pop-enter-from, .pop-leave-to { opacity: 0; transform: scale(0.98) translateY(-4px); transform-origin: top; }
+
+.option:hover {
+  background: var(--gray-6);
+}
+
+.pop-enter-active, .pop-leave-active {
+  transition: opacity 160ms ease, transform 160ms var(--spring);
+}
+
+.pop-enter-from, .pop-leave-to {
+  opacity: 0;
+  transform: scale(0.98) translateY(-4px);
+  transform-origin: top;
+}
 </style>

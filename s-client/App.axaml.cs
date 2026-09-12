@@ -1,14 +1,13 @@
-using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
-using SClient.Services;
 using SClient.Models;
+using SClient.Services;
 using SClient.Views;
 using Application = Avalonia.Application;
 
 namespace SClient;
 
-public partial class App : Application
+public class App : Application
 {
     public static AppSettings Settings { get; private set; } = null!;
     public static ServerClient Server { get; private set; } = null!;
@@ -41,6 +40,7 @@ public partial class App : Application
 
             desktop.MainWindow = new MainWindow();
         }
+
         base.OnFrameworkInitializationCompleted();
     }
 }

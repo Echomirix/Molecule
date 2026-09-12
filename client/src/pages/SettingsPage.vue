@@ -25,26 +25,41 @@ const presetValue = ref('');
 
 const cid = computed(() => currentClassroom.value?.classid ?? '');
 
+/** 取当前教室;没有授权教室时提示并中断(与 CallPage 的 openConfirm 写法一致) */
+function requireClassroom(): string | null {
+  if (cid.value) return cid.value;
+  toast('尚未授权任何教室,请联系电教管理员', 'error');
+  return null;
+}
+
 async function loadStudents() {
   if (!cid.value) return;
-  const r = await api<{
-    items: { id: number; name: string }[]
-  }>(`/api/students?classid=${cid.value}`, {kind: 'teacher'});
-  students.value = r.items;
+  try {
+    const r = await api<{
+      items: { id: number; name: string }[]
+    }>(`/api/students?classid=${cid.value}`, {kind: 'teacher'});
+    students.value = r.items;
+  } catch (e: any) {
+    toast(e.message ?? '加载名单失败', 'error');
+  }
 }
 
 async function loadPresets() {
   if (!cid.value) return;
-  const [r, l] = await Promise.all([
-    api<{
-      items: { value: string }[]
-    }>(`/api/presets?classid=${cid.value}&kind=reason`, {kind: 'teacher'}).then((x) => x.items.map((i) => i.value)),
-    api<{
-      items: { value: string }[]
-    }>(`/api/presets?classid=${cid.value}&kind=location`, {kind: 'teacher'}).then((x) => x.items.map((i) => i.value)),
-  ]);
-  reasonPresets.value = r;
-  locationPresets.value = l;
+  try {
+    const [r, l] = await Promise.all([
+      api<{
+        items: { value: string }[]
+      }>(`/api/presets?classid=${cid.value}&kind=reason`, {kind: 'teacher'}).then((x) => x.items.map((i) => i.value)),
+      api<{
+        items: { value: string }[]
+      }>(`/api/presets?classid=${cid.value}&kind=location`, {kind: 'teacher'}).then((x) => x.items.map((i) => i.value)),
+    ]);
+    reasonPresets.value = r;
+    locationPresets.value = l;
+  } catch (e: any) {
+    toast(e.message ?? '加载预设失败', 'error');
+  }
 }
 
 onMounted(() => {
@@ -53,12 +68,24 @@ onMounted(() => {
 });
 
 // 名单操作
-async function addStudent() {
-  await api('/api/students', {method: 'POST', body: {classid: cid.value, name: newStudentName.value}, kind: 'teacher'});
-  showAddStudent.value = false;
+function openAddStudent() {
+  if (!requireClassroom()) return;
   newStudentName.value = '';
-  toast('已添加', 'success');
-  loadStudents();
+  showAddStudent.value = true;
+}
+
+async function addStudent() {
+  const classid = requireClassroom();
+  if (!classid) return;
+  try {
+    await api('/api/students', {method: 'POST', body: {classid, name: newStudentName.value}, kind: 'teacher'});
+    showAddStudent.value = false;
+    newStudentName.value = '';
+    toast('已添加', 'success');
+    loadStudents();
+  } catch (e: any) {
+    toast(e.message ?? '添加失败', 'error');
+  }
 }
 
 function confirmRemove(s: { id: number; name: string }) {
@@ -67,13 +94,26 @@ function confirmRemove(s: { id: number; name: string }) {
 }
 
 async function doRemoveStudent() {
-  await api(`/api/students/${deleteTarget.value!.id}?classid=${cid.value}`, {method: 'DELETE', kind: 'teacher'});
-  showDeleteStudent.value = false;
-  toast('已删除', 'success');
-  loadStudents();
+  const classid = requireClassroom();
+  if (!classid) return;
+  try {
+    await api(`/api/students/${deleteTarget.value!.id}?classid=${classid}`, {method: 'DELETE', kind: 'teacher'});
+    showDeleteStudent.value = false;
+    toast('已删除', 'success');
+    loadStudents();
+  } catch (e: any) {
+    toast(e.message ?? '删除失败', 'error');
+  }
 }
 
 // 批量导入
+function openImport() {
+  // 没有授权教室就别打开弹窗:否则填完名单、点确认才失败,提示也不明确
+  if (!requireClassroom()) return;
+  importPreview.value = null; // 清掉上次取消时残留的预览
+  showImport.value = true;
+}
+
 function previewImport() {
   const names = importText.value.split('\n').map((s) => s.trim()).filter(Boolean);
   const existing = new Set(students.value.map((s) => s.name));
@@ -84,28 +124,47 @@ function previewImport() {
 }
 
 async function doImport() {
-  const names = importText.value.split('\n').map((s) => s.trim()).filter(Boolean);
-  const r = await api<{ added: number; skipped: number }>('/api/students/batch-import', {
-    method: 'POST', body: {classid: cid.value, names}, kind: 'teacher',
-  });
-  toast(`新增 ${r.added} 人,跳过 ${r.skipped} 个重复`, 'success');
-  showImport.value = false;
-  importText.value = '';
-  importPreview.value = null;
-  loadStudents();
+  const classid = requireClassroom();
+  if (!classid) return;
+  try {
+    const names = importText.value.split('\n').map((s) => s.trim()).filter(Boolean);
+    const r = await api<{ added: number; skipped: number }>('/api/students/batch-import', {
+      method: 'POST', body: {classid, names}, kind: 'teacher',
+    });
+    toast(`新增 ${r.added} 人,跳过 ${r.skipped} 个重复`, 'success');
+    showImport.value = false;
+    importText.value = '';
+    importPreview.value = null;
+    loadStudents();
+  } catch (e: any) {
+    toast(e.message ?? '导入失败', 'error');
+  }
 }
 
 // 预设操作
-async function addPreset() {
-  await api('/api/presets', {
-    method: 'POST',
-    body: {classid: cid.value, kind: presetKind.value, value: presetValue.value},
-    kind: 'teacher'
-  });
-  showAddPreset.value = false;
+function openAddPreset(kind: 'reason' | 'location') {
+  if (!requireClassroom()) return;
+  presetKind.value = kind;
   presetValue.value = '';
-  toast('已添加预设', 'success');
-  loadPresets();
+  showAddPreset.value = true;
+}
+
+async function addPreset() {
+  const classid = requireClassroom();
+  if (!classid) return;
+  try {
+    await api('/api/presets', {
+      method: 'POST',
+      body: {classid, kind: presetKind.value, value: presetValue.value},
+      kind: 'teacher'
+    });
+    showAddPreset.value = false;
+    presetValue.value = '';
+    toast('已添加预设', 'success');
+    loadPresets();
+  } catch (e: any) {
+    toast(e.message ?? '添加失败', 'error');
+  }
 }
 
 // 退出
@@ -158,11 +217,11 @@ async function logout() {
     <!-- 学生名单 -->
     <div class="section-label">学生名单 · {{ students.length }} 人</div>
     <div class="group" style="margin: 0 16px">
-      <button class="row" @click="showImport = true">
+      <button class="row" @click="openImport">
         <i class="fa-solid fa-file-import" style="color: var(--blue)"/>
         <span style="color: var(--blue)">批量导入名单</span>
       </button>
-      <button class="row" @click="showAddStudent = true">
+      <button class="row" @click="openAddStudent">
         <i class="fa-solid fa-plus" style="color: var(--blue)"/>
         <span style="color: var(--blue)">添加学生</span>
       </button>
@@ -177,11 +236,11 @@ async function logout() {
     <!-- 预设 -->
     <div class="section-label">预设选项</div>
     <div class="group" style="margin: 0 16px">
-      <button class="row" @click="presetKind = 'reason'; showAddPreset = true">
+      <button class="row" @click="openAddPreset('reason')">
         <i class="fa-solid fa-plus" style="color: var(--blue)"/>
         <span style="color: var(--blue)">添加原因预设</span>
       </button>
-      <button class="row" @click="presetKind = 'location'; showAddPreset = true">
+      <button class="row" @click="openAddPreset('location')">
         <i class="fa-solid fa-plus" style="color: var(--blue)"/>
         <span style="color: var(--blue)">添加地点预设</span>
       </button>

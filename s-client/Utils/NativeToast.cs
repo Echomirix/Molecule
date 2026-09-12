@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security;
 using System.Threading;
 using Microsoft.Win32;
 using Windows.UI.Notifications;
@@ -12,11 +13,12 @@ namespace SClient.Utils;
 ///     HKCU\Software\Classes\AppUserModelId\{Aumid}(DisplayName + IconUri),
 ///     通知中显示的应用名与图标即为本程序。
 ///
-///     两条关键设置(解决"有过历史通知后,新通知只进通知中心、不弹横幅提醒"):
-///     - Scenario = Reminder:按"提醒"呈现 —— 不自动消失,并可穿透专注助手(勿扰),
-///       不会被折叠进通知中心
-///     - Tag 每次唯一:相同 Tag 的新通知会替换旧通知(只更新、不弹横幅),
-///       只有唯一 Tag 才能做到每次呼叫都重新提醒
+///     关于"既不被折叠、又像普通通知一样几秒后消失":
+///     - 能穿透专注助手(勿扰)、不被折叠的只有 alarm / reminder / incomingcall 等"需要
+///       用户处理"的场景,而它们按设计会一直停留 —— 系统层面没有两者兼得的类型
+///     - 因此这里用 scenario="reminder" 保证每次都弹出,再在 HideAfterSeconds 后主动
+///       收起横幅并清掉通知中心残留,行为即等价于"响一声 + 几秒后消失"的普通通知
+///     - Tag 每次唯一:相同 Tag 的新通知只会替换旧通知(静默更新、不弹横幅)
 ///     任一步骤失败都返回 false,由调用方决定是否降级。
 /// </summary>
 public static class NativeToast
@@ -24,8 +26,11 @@ public static class NativeToast
     private const string Aumid = "SClient.ClassCallDisplay";
     private const string DisplayName = "教室呼叫显示端";
 
-    /// <summary>固定分组便于在通知中心归类;Tag 则每次唯一(见 TryShow)</summary>
+    /// <summary>固定分组便于归类;Tag 每次唯一(见 TryShow)</summary>
     private const string Group = "ClassCall";
+
+    /// <summary>横幅保留时长(秒),对齐系统普通通知"几秒后自动收起"的手感</summary>
+    private const int HideAfterSeconds = 6;
 
     private static bool _registered;
     private static bool _unavailable;
@@ -47,29 +52,19 @@ public static class NativeToast
             // 让调用方保留全屏画面(而不是收起后什么都看不到)
             if (notifier.Setting != NotificationSetting.Enabled) return false;
 
-            var content = ToastNotificationManager.GetTemplateContent(ToastTemplateType.ToastText02);
-            var texts = content.GetElementsByTagName("text");
-            texts[0]?.AppendChild(content.CreateTextNode(title));
-            texts[1]?.AppendChild(content.CreateTextNode(body));
-
-            // 提醒场景:停留显示,且专注助手(勿扰)下依然提醒,不会被折叠进通知中心。
-            // 注意:ToastNotification.Scenario 属性及其 ToastScenario 枚举在 CsWinRT 投影中
-            // 不可用,所以直接写 toast 根节点的 XML 属性(等价效果)。
-            if (content.SelectSingleNode("/toast") is Windows.Data.Xml.Dom.XmlElement root)
+            // 唯一 Tag(长度需 ≤16):同 Tag 只会替换旧通知、不弹横幅
+            var tag = $"call{Interlocked.Increment(ref _seq) % 100000}";
+            var toast = new ToastNotification(BuildContent(title, body))
             {
-                root.SetAttribute("scenario", "reminder");
-            }
-
-            var toast = new ToastNotification(content)
-            {
-                // 唯一 Tag(长度需 ≤16):同 Tag 只会替换旧通知、不弹横幅
-                Tag = $"call{Interlocked.Increment(ref _seq) % 100000}",
+                Tag = tag,
                 Group = Group,
                 SuppressPopup = false,
-                // 提醒类通知不会自动消失,给个过期时间避免通知中心长期堆积
-                ExpirationTime = DateTimeOffset.Now.AddMinutes(5),
+                // 兜底:万一 Hide 未生效,提醒也不会长期留在通知中心
+                ExpirationTime = DateTimeOffset.Now.AddMinutes(1),
             };
+
             notifier.Show(toast);
+            ScheduleHide(notifier, toast, tag);
             return true;
         }
         catch (Exception ex)
@@ -79,6 +74,59 @@ public static class NativeToast
             _unavailable = true;
             return false;
         }
+    }
+
+    /// <summary>
+    /// 构造 toast XML。
+    /// scenario="reminder":不折叠、可穿透专注助手;声音显式指定为普通通知音(只响一次),
+    /// 因为 reminder 默认音更长更响。停留问题由此处的定时收起解决。
+    /// 注意:ToastNotification.Scenario 属性及其 ToastScenario 枚举在 CsWinRT 投影中不可用,
+    /// 只能通过 XML 属性设置。
+    /// </summary>
+    private static Windows.Data.Xml.Dom.XmlDocument BuildContent(string title, string body)
+    {
+        var xml = "<toast scenario=\"reminder\">"
+                  + "<visual><binding template=\"ToastText02\">"
+                  + $"<text id=\"1\">{SecurityElement.Escape(title)}</text>"
+                  + $"<text id=\"2\">{SecurityElement.Escape(body)}</text>"
+                  + "</binding></visual>"
+                  + "<audio src=\"ms-winsoundevent:Notification.Default\" sound=\"Default\"/>"
+                  + "</toast>";
+
+        var doc = new Windows.Data.Xml.Dom.XmlDocument();
+        doc.LoadXml(xml);
+        return doc;
+    }
+
+    /// <summary>
+    /// 延时收起提醒:先关掉屏幕上的横幅,再清掉通知中心里的残留,
+    /// 使其表现与普通通知的"几秒后自动消失"一致。
+    /// </summary>
+    private static void ScheduleHide(ToastNotifier notifier, ToastNotification toast, string tag)
+    {
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(HideAfterSeconds));
+
+            // Hide 只对 alarm/reminder 这类仍在屏幕上的通知有意义
+            try
+            {
+                notifier.Hide(toast);
+            }
+            catch
+            {
+                /* 已经不在屏幕上 */
+            }
+
+            try
+            {
+                ToastNotificationManager.History.Remove(tag, Group, Aumid);
+            }
+            catch
+            {
+                /* 已经不在通知中心 */
+            }
+        });
     }
 
     /// <summary>注册 AUMID(幂等,只做一次)</summary>

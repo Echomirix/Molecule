@@ -39,7 +39,7 @@ async function doBind() {
   <div class="bind">
     <div class="bind-card">
       <div class="logo">
-        <i class="fa-solid fa-bullhorn"/>
+        <img alt="教室呼叫" src="/bind.png"/>
       </div>
       <h1 class="display" style="text-align: center">教室呼叫</h1>
       <p class="caption" style="text-align: center; margin-top: 6px">教师端 · 扫码绑定身份后开始使用</p>
@@ -94,17 +94,19 @@ async function doBind() {
   flex-direction: column;
 }
 
+/* Logo 为图片(public/bind.png),尺寸与圆角沿用原图标占位 */
 .logo {
   width: 80px;
   height: 80px;
-  border-radius: 22px;
-  background: var(--blue);
-  color: #fff;
-  font-size: 38px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   margin: 0 auto 20px;
+}
+
+.logo img {
+  width: 100%;
+  height: 100%;
+  border-radius: 22px;
+  object-fit: cover;
+  display: block;
 }
 
 .segmented {

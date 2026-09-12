@@ -29,8 +29,12 @@ public static class NativeToast
     /// <summary>固定分组便于归类;Tag 每次唯一(见 TryShow)</summary>
     private const string Group = "ClassCall";
 
-    /// <summary>横幅保留时长(秒),对齐系统普通通知"几秒后自动收起"的手感</summary>
-    private const int HideAfterSeconds = 6;
+    /// <summary>
+    /// 横幅保留时长(秒)。系统普通通知约 5-7 秒,这里放宽到 20 秒:
+    /// S 端播报时是全屏 + Topmost 窗口,横幅可能被压在下面,
+    /// 等屏幕释放后仍能看到;不被遮挡时 20 秒也不算久留。
+    /// </summary>
+    private const int HideAfterSeconds = 20;
 
     private static bool _registered;
     private static bool _unavailable;

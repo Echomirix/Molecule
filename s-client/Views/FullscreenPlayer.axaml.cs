@@ -1,7 +1,7 @@
-using System;
-using System.Threading;
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
 using NAudio.Wave;
@@ -12,28 +12,45 @@ namespace SClient.Views;
 
 public partial class FullscreenPlayer : Window
 {
-    private IWavePlayer? _waveOut;
+    /// <summary>双击判定窗口</summary>
+    private static readonly TimeSpan DoubleClickWindow = TimeSpan.FromMilliseconds(500);
+
+    private CancellationTokenSource? _animCts;
     private CancellationTokenSource? _clockCts;
     private CancellationTokenSource? _closeCts;
-    private CancellationTokenSource? _animCts;
 
-    private double _rippleDiameter;
+    /// <summary>当前播报的内容(双击收起后用它弹通知)</summary>
+    private CallItem? _currentCall;
+
+    private bool _dismissedByUser;
+    private DateTime _lastPressUtc = DateTime.MinValue;
     private double _rippleCenterX;
     private double _rippleCenterY;
 
-    private ScaleTransform RippleScaleTransform => (ScaleTransform)Ripple.RenderTransform!;
+    private double _rippleDiameter;
+    private IWavePlayer? _waveOut;
+    private WaveStream? _waveStream; // 持有 WaveStream 以便释放
 
     public FullscreenPlayer()
     {
         InitializeComponent();
         Loaded += OnLoaded;
+        SizeChanged += OnSizeChanged;
+        PointerPressed += OnPlayerPressed; // 播报中双击屏幕 → 收起并弹通知
     }
+
+    private ScaleTransform RippleScaleTransform => (ScaleTransform)Ripple.RenderTransform!;
 
     private void OnLoaded(object? sender, EventArgs e)
     {
-        // 定位到目标屏幕(设置里的 ScreenMode)
         ApplyScreenMode();
-        Win32.HideFromAltTab(this); // 全屏播放窗口也不出现在 Alt+Tab
+        Win32.HideFromAltTab(this);
+        // 确保布局完成后再计算涟漪几何
+        Dispatcher.UIThread.Post(ComputeRippleGeometry, DispatcherPriority.Loaded);
+    }
+
+    private void OnSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
         ComputeRippleGeometry();
     }
 
@@ -41,37 +58,40 @@ public partial class FullscreenPlayer : Window
     {
         var screens = Screens.All;
         if (screens.Count == 0) return;
-        var mode = App.Settings.ScreenMode;
+        var mode = App.Settings?.ScreenMode ?? 0;
         var screen = mode switch
         {
             1 => screens.Count > 1 ? screens[1] : screens[0],
-            _ => screens[0],
+            _ => screens[0]
         };
-        // 手动铺满目标屏:透明窗口不能使用 Maximized(Windows 最大化会忽略透明),用 Normal + 显式尺寸
-        var bounds = screen.Bounds;         // 设备像素
+        // 手动铺满目标屏：透明窗口不能使用 Maximized（Windows 最大化会忽略透明），用 Normal + 显式尺寸
+        var bounds = screen.Bounds; // 设备像素
         var scale = screen.Scaling;
         WindowState = WindowState.Normal;
         Width = bounds.Width / scale;
         Height = bounds.Height / scale;
-        Position = new Avalonia.PixelPoint(bounds.X, bounds.Y);
+        Position = new PixelPoint(bounds.X, bounds.Y);
     }
 
-    /// <summary>计算涟漪几何:圆心 = 磁吸盘位置(屏幕右缘垂直居中),直径覆盖全屏</summary>
+    /// <summary>计算涟漪几何：圆心 = 磁吸盘位置（屏幕右缘垂直居中），直径覆盖全屏</summary>
     private void ComputeRippleGeometry()
     {
-        var w = Width;   // DIP
-        var h = Height;  // DIP
-        // 磁吸盘在屏幕右缘垂直居中
+        var w = Width; // DIP
+        var h = Height; // DIP
+        if (w <= 0 || h <= 0) return; // 布局未就绪时跳过
+
         _rippleCenterX = w;
         _rippleCenterY = h / 2;
-        // 直径 = 对角线 × 1.6,保证任意屏幕比例下覆盖全屏
-        var diag = Math.Sqrt(w * w + h * h);
-        _rippleDiameter = diag * 1.6;
+        // 圆心在右缘中点,半径必须够到最远角(左上角):sqrt(w² + (h/2)²),
+        // 再留 5% 余量;否则涟漪扩到最大时左侧会露出一段圆弧(半圆)。
+        var radius = Math.Sqrt(w * w + h / 2 * (h / 2)) * 1.05;
+        _rippleDiameter = radius * 2;
 
         Ripple.Width = _rippleDiameter;
         Ripple.Height = _rippleDiameter;
         Canvas.SetLeft(Ripple, _rippleCenterX - _rippleDiameter / 2);
         Canvas.SetTop(Ripple, _rippleCenterY - _rippleDiameter / 2);
+
         var t = RippleScaleTransform;
         t.ScaleX = 0;
         t.ScaleY = 0;
@@ -81,25 +101,48 @@ public partial class FullscreenPlayer : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
+            var isNotice = req.Call.IsNotice;
+            _currentCall = req.Call;
+            _dismissedByUser = false;
+
+            // 呼叫模式内容
             StudentText.Text = req.Call.StudentName;
             LocationText.Text = req.Call.Location;
             ReasonText.Text = string.IsNullOrEmpty(req.Call.Reason) ? "" : $"事由:{req.Call.Reason}";
             TeacherText.Text = string.IsNullOrEmpty(req.Call.TeacherName) ? "" : $"{req.Call.TeacherName}呼叫";
+
+            // 通知模式内容
+            NoticeText.Text = req.Call.Content;
+            NoticeFromText.Text = string.IsNullOrEmpty(req.Call.TeacherName) ? "" : $"{req.Call.TeacherName} · 通知";
+
+            // 两种版式互斥
+            CallPanel.IsVisible = !isNotice;
+            NoticePanel.IsVisible = isNotice;
+
             StartClock();
             PlayAudio(req.AudioPath);
-            Show();
-            Activate();
-            ApplyScreenMode(); // 确保铺满目标屏(Normal + 显式尺寸,透明生效)
 
-            // 涟漪入场:从磁吸盘扩散覆盖全屏
+            // 全屏播报期间隐藏 Windows 任务栏(与 AnimateRippleAsync 收起时的恢复配对)
+            Win32.SetTaskbarVisible(false);
+
+            if (!IsVisible) Show();
+            Activate();
+
+            // 确保铺满目标屏（若屏幕模式可能变化，重新应用）
+            ApplyScreenMode();
+            // 重新计算几何（屏幕尺寸可能变化）
+            ComputeRippleGeometry();
+
+            // 涟漪入场：从磁吸盘扩散覆盖全屏
             ContentLayer.Opacity = 0;
             var t0 = RippleScaleTransform;
             t0.ScaleX = 0;
             t0.ScaleY = 0;
-            _ = AnimateRippleAsync(0.0, 1.0, 450, RippleEase, fadeContent: true);
+            _ = AnimateRippleAsync(0.0, 1.0, 450, RippleEase, 0.0, 1.0);
 
-            // 定时自动关闭(画面时长)
+            // 定时自动关闭（画面时长）
             _closeCts?.Cancel();
+            _closeCts?.Dispose();
             _closeCts = new CancellationTokenSource();
             _ = AutoCloseAsync(req.DisplaySeconds, _closeCts.Token);
         });
@@ -109,65 +152,132 @@ public partial class FullscreenPlayer : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            StopAudio();
             _closeCts?.Cancel();
-            _clockCts?.Cancel();
-            _ = AnimateRippleAsync(1.0, 0.0, 400, RippleEaseOut, fadeContent: false, hideAtEnd: true);
+            BeginDismiss();
         });
     }
 
-    private async System.Threading.Tasks.Task AutoCloseAsync(double seconds, CancellationToken token)
+    private void BeginDismiss()
+    {
+        // 这里刻意不停止音频:收起动画只有 450ms,而语音往往还在播,
+        // 立刻 StopAudio 会把播报截断。音频交由自然播完后的 PlaybackStopped 释放,
+        // 或在下一条 Play / 窗口关闭时停止。
+        _clockCts?.Cancel();
+        // 涟漪收回 + 内容同步淡出,整段动画结束后才隐藏窗口,避免画面"啪"地一下消失
+        _ = AnimateRippleAsync(1.0, 0.0, 450, RippleEaseOut, 1.0, 0.0, true);
+    }
+
+    /// <summary>播报过程中"点击两次屏幕":双击判定后收起全屏广播</summary>
+    private void OnPlayerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!IsVisible || _dismissedByUser || _currentCall == null) return;
+
+        var now = DateTime.UtcNow;
+        if (now - _lastPressUtc <= DoubleClickWindow)
+        {
+            _lastPressUtc = DateTime.MinValue;
+            // 原生通知发不出去时,这次双击完全不生效(保持全屏广播)
+            if (DismissToToast()) _dismissedByUser = true;
+        }
+        else
+        {
+            _lastPressUtc = now; // 第一次点击只记录时间
+        }
+    }
+
+    /// <summary>
+    ///     双击收起:淡出全屏广播 + 发一条 Windows 原生通知展示本次内容。
+    ///     返回是否成功;通知发送失败时不做任何收起动作,由调用方保持原状。
+    /// </summary>
+    private bool DismissToToast()
+    {
+        var call = _currentCall;
+        if (call == null) return false;
+
+        var title = call.IsNotice ? "教室通知" : "呼叫学生";
+        var body = call.IsNotice
+            ? call.Content
+            : $"{call.StudentName} 请到 {call.Location}"
+              + (string.IsNullOrEmpty(call.Reason) ? "" : $" · {call.Reason}");
+
+        // 先把通知发出去:发不出去就当作没双击,继续全屏广播
+        if (!NativeToast.TryShow(title, body)) return false;
+
+        Win32.SetTaskbarVisible(true); // 先把任务栏还回去
+        BeginDismiss();
+        return true;
+    }
+
+    private async Task AutoCloseAsync(double seconds, CancellationToken token)
     {
         try
         {
-            await System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(seconds), token);
-            StopAudio();
-            _clockCts?.Cancel();
-            _ = AnimateRippleAsync(1.0, 0.0, 400, RippleEaseOut, fadeContent: false, hideAtEnd: true);
+            await Task.Delay(TimeSpan.FromSeconds(seconds), token);
+            BeginDismiss();
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
-    // ---- 涟漪动画(手动 lerp,16ms 步进) ----
+    // ---- 涟漪动画（手动 lerp，16ms 步进） ----
 
-    private double RippleEase(double t) => 1 - Math.Pow(1 - t, 3);       // easeOutCubic(入场)
-    private double RippleEaseOut(double t) => t * t * t;                 // easeInCubic(退场)
+    private double RippleEase(double t)
+    {
+        return 1 - Math.Pow(1 - t, 3);
+        // easeOutCubic（入场）
+    }
 
-    private async System.Threading.Tasks.Task AnimateRippleAsync(
+    private double RippleEaseOut(double t)
+    {
+        return t * t * t;
+        // easeInCubic（退场）
+    }
+
+    private async Task AnimateRippleAsync(
         double from, double to, int durationMs,
         Func<double, double> easing,
-        bool fadeContent, bool hideAtEnd = false)
+        double contentFrom, double contentTo, bool hideAtEnd = false)
     {
+        // 取消并释放上一次动画的 CTS
         _animCts?.Cancel();
-        _animCts = new CancellationTokenSource();
-        var token = _animCts.Token;
-        var sw = System.Diagnostics.Stopwatch.StartNew();
+        _animCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _animCts = cts;
+        var token = cts.Token;
+
+        var sw = Stopwatch.StartNew();
         try
         {
             while (true)
             {
+                token.ThrowIfCancellationRequested();
                 var t = Math.Clamp(sw.ElapsedMilliseconds / (double)durationMs, 0, 1);
                 var e = easing(t);
                 var scale = from + (to - from) * e;
                 var tScale = RippleScaleTransform;
                 tScale.ScaleX = scale;
                 tScale.ScaleY = scale;
-                if (fadeContent)
-                {
-                    ContentLayer.Opacity = t; // 内容随涟漪淡入
-                }
+                // 内容透明度与涟漪共用同一条缓动曲线,进出场都保持同步
+                ContentLayer.Opacity = contentFrom + (contentTo - contentFrom) * e;
                 if (t >= 1) break;
                 await Task.Delay(16, token);
             }
+
             if (hideAtEnd)
             {
                 Hide();
+                Win32.SetTaskbarVisible(true); // 恢复任务栏
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+        }
         finally
         {
             sw.Stop();
+            if (_animCts == cts) _animCts = null;
+            cts.Dispose();
         }
     }
 
@@ -177,59 +287,103 @@ public partial class FullscreenPlayer : Window
         if (string.IsNullOrEmpty(path)) return;
         try
         {
-            WaveStream reader;
-            if (path.EndsWith(".mp3"))
+            WaveStream reader = path.EndsWith(".mp3")
+                ? new MediaFoundationReader(path)
+                : new WaveFileReader(path);
+
+            _waveStream = reader;
+            var waveOut = new WaveOutEvent();
+            // 播完后在 UI 线程释放资源(PlaybackStopped 由后台线程触发)。
+            // 加身份判断:避免旧设备的"停止"回调把刚开始播放的新音频一起停掉。
+            waveOut.PlaybackStopped += (_, _) => Dispatcher.UIThread.Post(() =>
             {
-                reader = new MediaFoundationReader(path);
-            }
-            else
-            {
-                reader = new WaveFileReader(path);
-            }
-            _waveOut = new WaveOutEvent();
-            _waveOut.Init(reader);
-            _waveOut.Play();
+                if (ReferenceEquals(_waveOut, waveOut)) StopAudio();
+            });
+            _waveOut = waveOut;
+            waveOut.Init(reader);
+            waveOut.Play();
         }
         catch
         {
-            // 播放失败忽略(画面仍显示)
+            StopAudio(); // 失败时清理已创建的资源
         }
     }
 
     private void StopAudio()
     {
+        // 先摘引用再释放,重复调用/回调重入都是安全的
+        var waveOut = _waveOut;
+        var stream = _waveStream;
+        _waveOut = null;
+        _waveStream = null;
+
         try
         {
-            _waveOut?.Stop();
-            _waveOut?.Dispose();
-            _waveOut = null;
+            waveOut?.Stop();
         }
-        catch { }
+        catch
+        {
+        }
+
+        try
+        {
+            waveOut?.Dispose();
+        }
+        catch
+        {
+        }
+
+        try
+        {
+            stream?.Dispose();
+        }
+        catch
+        {
+        }
     }
 
     private void StartClock()
     {
         _clockCts?.Cancel();
+        _clockCts?.Dispose();
         _clockCts = new CancellationTokenSource();
-        var token = _clockCts.Token;
-        _ = UpdateClockLoopAsync(token);
+        _ = UpdateClockLoopAsync(_clockCts.Token);
     }
 
-    private async System.Threading.Tasks.Task UpdateClockLoopAsync(CancellationToken token)
+    private async Task UpdateClockLoopAsync(CancellationToken token)
     {
-        while (!token.IsCancellationRequested)
+        try
         {
-            ClockText.Text = DateTime.Now.ToString("HH:mm");
-            await System.Threading.Tasks.Task.Delay(1000, token);
+            while (!token.IsCancellationRequested)
+            {
+                ClockText.Text = DateTime.Now.ToString("HH:mm");
+                await Task.Delay(1000, token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 
     protected override void OnClosed(EventArgs e)
     {
+        // 兜底:窗口关闭时务必恢复任务栏,避免异常路径把它留在隐藏状态
+        Win32.SetTaskbarVisible(true);
+
         StopAudio();
+
         _clockCts?.Cancel();
+        _clockCts?.Dispose();
+        _clockCts = null;
+
         _closeCts?.Cancel();
+        _closeCts?.Dispose();
+        _closeCts = null;
+
         _animCts?.Cancel();
+        _animCts?.Dispose();
+        _animCts = null;
+
         base.OnClosed(e);
     }
 }

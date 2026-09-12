@@ -7,97 +7,123 @@
         SystemDecorations="None"
         Topmost="True"
         ShowInTaskbar="False"
-        TransparencyLevelHint="AcrylicBlur"
+        TransparencyLevelHint="Transparent"
         Background="Transparent">
-  <Grid>
-    <!-- 折叠细条:屏幕右缘半胶囊,点击展开 -->
-    <Border x:Name="CollapsedBar"
-            Background="#E8F2F2F7"
-            CornerRadius="16,0,0,16"
-            Padding="6,12"
-            PointerPressed="OnCollapsedBarPressed">
-      <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
-        <!-- 待播角标 -->
-        <Border x:Name="Badge" Background="#FF3B30" CornerRadius="10"
-                MinWidth="20" Height="20" Padding="4,0"
-                HorizontalAlignment="Center" IsVisible="False">
-          <TextBlock x:Name="BadgeText" Text="0" FontSize="11" FontWeight="Bold"
-                     Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-        </Border>
-        <!-- 铃铛图标 -->
-        <TextBlock Text="&#xE7ED;" FontFamily="Segoe MDL2 Assets" FontSize="16"
-                   Foreground="#0A84FF" HorizontalAlignment="Center" />
-        <!-- 展开提示箭头(向左) -->
-        <TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="10"
-                   Foreground="#8E8E93" HorizontalAlignment="Center" />
-      </StackPanel>
-    </Border>
 
-    <!-- 展开面板(默认隐藏) -->
-    <Border x:Name="ExpandedPanel"
-            IsVisible="False"
-            Background="#F0FFFFFF"
-            CornerRadius="16,0,0,16"
-            BoxShadow="0 0 24 0 #30000000"
-            Padding="16,12,16,16">
-      <Grid RowDefinitions="Auto,*">
-        <!-- 头部:标题 + 设置 + 收起 -->
-        <Grid ColumnDefinitions="*,Auto,Auto">
-          <TextBlock Text="教室呼叫" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
-          <Button Grid.Column="1" ToolTip.Tip="设置" Background="Transparent"
-                  Content="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="14"
-                  Foreground="#8E8E93" Padding="6" Click="OnSettingsClicked" />
-          <Button Grid.Column="2" ToolTip.Tip="收起" Background="Transparent"
-                  Content="&#xE70E;" FontFamily="Segoe MDL2 Assets" FontSize="14"
-                  Foreground="#8E8E93" Padding="6" Click="OnCollapseClicked" />
-        </Grid>
+    <!-- 展开/收起时窗口尺寸平滑过渡;位置在代码里随尺寸变化逐帧重算,保持右缘锚定 + 垂直居中 -->
+    <Window.Transitions>
+        <Transitions>
+            <DoubleTransition Property="Width" Duration="0:0:0.18" Easing="CubicEaseOut" />
+            <DoubleTransition Property="Height" Duration="0:0:0.18" Easing="CubicEaseOut" />
+        </Transitions>
+    </Window.Transitions>
 
-        <!-- 滚动内容区(内容超出可滚动) -->
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-          <StackPanel Spacing="12" Margin="0,12,0,0">
-            <TextBlock x:Name="StatusText" Text="…" FontSize="13" Foreground="#8E8E93" TextWrapping="Wrap" />
-
-            <Border Background="#0A84FF" CornerRadius="12" Padding="14">
-              <StackPanel Spacing="4">
-                <TextBlock x:Name="PhaseText" Text="上课中" FontSize="16" FontWeight="SemiBold" Foreground="White" />
-                <TextBlock x:Name="PhaseDetailText" Text="呼叫将静默排队" FontSize="12" Foreground="#CCFFFFFF" />
-              </StackPanel>
-            </Border>
-
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Text="待播队列" FontSize="14" VerticalAlignment="Center" />
-              <TextBlock x:Name="QueueCountText" Grid.Column="1" Text="0" FontSize="20" FontWeight="Bold" Foreground="#0A84FF" />
-            </Grid>
-
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Text="剩余课间" FontSize="14" VerticalAlignment="Center" />
-              <TextBlock x:Name="BreakingText" Grid.Column="1" Text="手动" FontSize="14" Foreground="#6E6E73" />
-            </Grid>
-
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Text="ClassIsland" FontSize="14" VerticalAlignment="Center" />
-              <TextBlock x:Name="IpcText" Grid.Column="1" Text="未连接(手动模式)" FontSize="13" Foreground="#8E8E93" />
-            </Grid>
-
-            <Grid ColumnDefinitions="*,Auto">
-              <TextBlock Text="服务器" FontSize="14" VerticalAlignment="Center" />
-              <TextBlock x:Name="ServerText" Grid.Column="1" Text="连接中…" FontSize="13" Foreground="#FF9500" />
-            </Grid>
-
-            <Button x:Name="DismissButton" Background="#34C759" CornerRadius="12" Height="52"
-                    HorizontalAlignment="Stretch" Click="OnDismissClicked">
-              <TextBlock x:Name="DismissText" Text="确认下课" FontSize="17" FontWeight="SemiBold"
-                         Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Button>
-
-            <StackPanel Orientation="Horizontal" Spacing="8">
-              <TextBlock x:Name="ClassIdText" Text="编号:------" FontSize="12" Foreground="#8E8E93" VerticalAlignment="Center" />
-              <Button x:Name="CopyButton" Content="复制" FontSize="12" Background="#E5E5EA" CornerRadius="8" Padding="10,4"
-                      Click="OnCopyClicked" />
+    <Grid>
+        <!-- 折叠细条:屏幕右缘半胶囊。点击展开 / 长按拖动(判定在代码里,见 OnWidgetPressed) -->
+        <Border x:Name="CollapsedBar"
+                Width="40" Height="240"
+                HorizontalAlignment="Right" VerticalAlignment="Center"
+                Background="#E8F2F2F7"
+                CornerRadius="16,0,0,16"
+                Padding="6,12">
+            <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <!-- 待播角标 -->
+                <Border x:Name="Badge" Background="#FF3B30" CornerRadius="10"
+                        MinWidth="20" Height="20" Padding="4,0"
+                        HorizontalAlignment="Center" IsVisible="False">
+                    <TextBlock x:Name="BadgeText" Text="0" FontSize="11" FontWeight="Bold"
+                               Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <!-- 铃铛图标 -->
+                <TextBlock Text="&#xE7ED;" FontFamily="Segoe MDL2 Assets" FontSize="16"
+                           Foreground="#0A84FF" HorizontalAlignment="Center" />
+                <!-- 展开提示箭头(向左) -->
+                <TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="10"
+                           Foreground="#8E8E93" HorizontalAlignment="Center" />
             </StackPanel>
-          </StackPanel>
-        </ScrollViewer>
-      </Grid>
-    </Border>
-  </Grid>
+        </Border>
+
+        <!-- 展开面板(默认隐藏)。固定尺寸 + 右对齐:窗口尺寸做动画时被裁切,而不是把内容挤压重排。
+         注意:这里不能加 BoxShadow —— 阴影按矩形绘制、不跟随 CornerRadius,
+         展开后会在四角漏出直角(折叠条没有阴影,所以没这个问题)。 -->
+        <Border x:Name="ExpandedPanel"
+                Width="320" Height="480"
+                HorizontalAlignment="Right" VerticalAlignment="Center"
+                IsVisible="False"
+                Opacity="0"
+                Background="#F0FFFFFF"
+                CornerRadius="16,0,0,16"
+                Padding="16,12,16,16">
+            <Border.Transitions>
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.18" Easing="CubicEaseOut" />
+                </Transitions>
+            </Border.Transitions>
+            <Grid RowDefinitions="Auto,*">
+                <!-- 头部:标题 + 设置 + 收起 -->
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                    <TextBlock Text="教室呼叫" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" ToolTip.Tip="设置" Background="Transparent"
+                            Content="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="14"
+                            Foreground="#8E8E93" Padding="6" Click="OnSettingsClicked" />
+                    <Button Grid.Column="2" ToolTip.Tip="收起" Background="Transparent"
+                            Content="&#xE70E;" FontFamily="Segoe MDL2 Assets" FontSize="14"
+                            Foreground="#8E8E93" Padding="6" Click="OnCollapseClicked" />
+                </Grid>
+
+                <!-- 滚动内容区(内容超出可滚动) -->
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="12" Margin="0,12,0,0">
+                        <TextBlock x:Name="StatusText" Text="" FontSize="13" Foreground="#8E8E93" TextWrapping="Wrap" />
+
+                        <Border Background="#0A84FF" CornerRadius="12" Padding="14">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="PhaseText" Text="上课中" FontSize="16" FontWeight="SemiBold"
+                                           Foreground="White" />
+                                <TextBlock x:Name="PhaseDetailText" Text="呼叫将静默排队" FontSize="12" Foreground="#CCFFFFFF" />
+                            </StackPanel>
+                        </Border>
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="待播队列" FontSize="14" VerticalAlignment="Center" />
+                            <TextBlock x:Name="QueueCountText" Grid.Column="1" Text="0" FontSize="20" FontWeight="Bold"
+                                       Foreground="#0A84FF" />
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="剩余课间" FontSize="14" VerticalAlignment="Center" />
+                            <TextBlock x:Name="BreakingText" Grid.Column="1" Text="手动" FontSize="14"
+                                       Foreground="#6E6E73" />
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="ClassIsland" FontSize="14" VerticalAlignment="Center" />
+                            <TextBlock x:Name="IpcText" Grid.Column="1" Text="未连接(手动模式)" FontSize="13"
+                                       Foreground="#8E8E93" />
+                        </Grid>
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="服务器" FontSize="14" VerticalAlignment="Center" />
+                            <TextBlock x:Name="ServerText" Grid.Column="1" Text="连接中…" FontSize="13"
+                                       Foreground="#FF9500" />
+                        </Grid>
+
+                        <Button x:Name="DismissButton" Background="#34C759" CornerRadius="12" Height="52"
+                                HorizontalAlignment="Stretch" Click="OnDismissClicked">
+                            <TextBlock x:Name="DismissText" Text="确认下课" FontSize="17" FontWeight="SemiBold"
+                                       Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Button>
+
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock x:Name="ClassIdText" Text="编号:------" FontSize="12" Foreground="#8E8E93"
+                                       VerticalAlignment="Center" />
+                            <Button x:Name="CopyButton" Content="复制" FontSize="12" Background="#E5E5EA"
+                                    CornerRadius="8" Padding="10,4"
+                                    Click="OnCopyClicked" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+    </Grid>
 </Window>

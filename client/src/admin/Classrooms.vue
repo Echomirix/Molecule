@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import {onMounted, ref} from 'vue';
 import {api} from '../lib/api';
+import {copyText} from '../lib/clipboard';
 import {toast} from '../lib/toast';
 import Modal from '../components/Modal.vue';
 
@@ -43,8 +44,9 @@ async function doRename() {
 }
 
 async function copyClassid(c: Classroom) {
-  await navigator.clipboard.writeText(c.classid);
-  toast('教室编号已复制', 'info');
+  // 非安全上下文(如 http://内网IP)不提供 navigator.clipboard,交给 copyText 降级处理
+  if (await copyText(c.classid)) toast('教室编号已复制', 'info');
+  else toast('复制失败,请手动选中文本复制', 'error');
 }
 
 function openDelete(c: Classroom) {

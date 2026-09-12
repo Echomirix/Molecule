@@ -34,6 +34,13 @@
                            FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
             </StackPanel>
 
+            <!-- 开机自启动 -->
+            <StackPanel Spacing="6">
+                <CheckBox x:Name="AutoStartBox" Content="开机自动启动" />
+                <TextBlock Text="登录 Windows 后自动运行(写入当前用户注册表,无需管理员权限)。也可在「任务管理器 → 启动」中查看或禁用。"
+                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+            </StackPanel>
+
             <!-- 教室编号 -->
             <StackPanel Spacing="6">
                 <TextBlock Text="教室编号" FontSize="14" FontWeight="SemiBold" />

@@ -1,11 +1,9 @@
-import {readFileSync} from 'node:fs';
-import {join} from 'node:path';
 import {pool} from './db.js';
+import {applySchema} from './schema.js';
 
+/** 手动迁移入口。注意:服务启动时也会自动应用 schema(见 index.ts)。 */
 async function migrate(): Promise<void> {
-    // 从 server 目录定位 schema.sql(dev 与编译后均以 cwd=server 运行)
-    const sql = readFileSync(join(process.cwd(), 'src', 'schema.sql'), 'utf-8');
-    await pool.query(sql);
+    await applySchema();
     console.log('[migrate] schema 已应用');
     await pool.end();
 }

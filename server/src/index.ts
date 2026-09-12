@@ -12,6 +12,7 @@ import {adminRouter} from './routes/admin.js';
 import {attachWebSocket} from './ws.js';
 import {cleanupHistory, recoverPending, recoverPlayingTimeout} from './services/calls.js';
 import {hashPassword} from './crypto.js';
+import {applySchema} from './schema.js';
 
 const app = express();
 app.use(express.json());
@@ -81,6 +82,15 @@ async function start(): Promise<void> {
     // 验证数据库连接
     await pool.query('SELECT 1');
     console.log('[init] 数据库连接正常');
+
+    // 应用 schema(schema.sql 全部为 IF NOT EXISTS,可重复执行)
+    // 放在建初始管理员之前:否则 admins 表不存在会直接启动失败。
+    // 有了这一步,容器 / 精简发布包无需任何手工迁移,首次启动即自动建表。
+    if (config.autoMigrate) {
+        await applySchema();
+        console.log('[init] schema 已就绪');
+    }
+
     await ensureInitialAdmin();
 
     // 启动时恢复 pending / playing 状态

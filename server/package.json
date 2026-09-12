@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
-    "migrate": "npm run build && node dist/migrate.js",
+    "migrate": "node dist/migrate.js",
     "test": "npm run build && node dist/crypto.test.js && node dist/middleware.test.js && node dist/utils.test.js",
     "dev": "node scripts/dev.mjs",
     "dev:server": "tsx watch src/index.ts"

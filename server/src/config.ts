@@ -8,6 +8,7 @@ export interface Config {
     adminInitPass: string;
     devMode: boolean;
     clientDevUrl: string;
+    autoMigrate: boolean;
 }
 
 function requireEnv(name: string, fallback?: string): string {
@@ -26,6 +27,8 @@ export const config: Config = {
     // DEV=1 由 scripts/dev.mjs 注入:开发模式下不托管 public/ 构建产物,页面跳转到 Vite dev server
     devMode: process.env.DEV === '1',
     clientDevUrl: requireEnv('CLIENT_DEV_URL', 'http://localhost:5173'),
+    // 启动时自动应用 schema(幂等 DDL);需要手工控制迁移时设 AUTO_MIGRATE=0
+    autoMigrate: process.env.AUTO_MIGRATE !== '0',
 };
 
 // 业务常量(与方案 §8.2 等对应)

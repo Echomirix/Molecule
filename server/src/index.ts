@@ -12,7 +12,7 @@ import {adminRouter} from './routes/admin.js';
 import {attachWebSocket} from './ws.js';
 import {cleanupHistory, recoverPending, recoverPlayingTimeout} from './services/calls.js';
 import {hashPassword} from './crypto.js';
-import {applySchema} from './schema.js';
+import {ensureSchema} from './schema.js';
 
 const app = express();
 app.use(express.json());
@@ -85,10 +85,20 @@ async function start(): Promise<void> {
 
     // 应用 schema(schema.sql 全部为 IF NOT EXISTS,可重复执行)
     // 放在建初始管理员之前:否则 admins 表不存在会直接启动失败。
-    // 有了这一步,容器 / 精简发布包无需任何手工迁移,首次启动即自动建表。
+    // 表已存在时不会执行任何 DDL,因此生产账号可以没有建表权限。
     if (config.autoMigrate) {
-        await applySchema();
-        console.log('[init] schema 已就绪');
+        try {
+            const applied = await ensureSchema();
+            console.log(applied ? '[init] schema 已应用' : '[init] schema 已存在,跳过应用');
+        } catch (err) {
+            console.error(
+                '[init] 应用 schema 失败:数据库账号可能没有建表权限'
+                + '(PostgreSQL 15+ 起 public schema 默认不再向普通角色授予 CREATE)。\n'
+                + '      用超级用户执行一次授权即可:GRANT CREATE ON SCHEMA public TO <账号>;\n'
+                + '      若表结构已由 DBA 手工迁移完成,也可在 .env 设置 AUTO_MIGRATE=0 跳过自动应用。',
+            );
+            throw err;
+        }
     }
 
     await ensureInitialAdmin();

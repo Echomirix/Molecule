@@ -1,46 +1,68 @@
-import { pool } from '../db.js';
-import { newUuid } from '../crypto.js';
-import { isSOnline } from './wsHub.js';
+import {pool} from '../db.js';
+import {newUuid} from '../crypto.js';
+import {isSOnline} from './wsHub.js';
 
 export interface ClassroomStatus {
-  classid: string;
-  name: string;
-  online: boolean;
+    classid: string;
+    name: string;
+    online: boolean;
 }
 
 export async function registerClassroom(name?: string): Promise<{ classid: string; name: string }> {
-  const classid = newUuid();
-  const { rows } = await pool.query(
-    `INSERT INTO classrooms (classid, name) VALUES ($1, $2) RETURNING classid, name`,
-    [classid, name?.trim() || ''],
-  );
-  return rows[0];
+    const classid = newUuid();
+    const {rows} = await pool.query(
+        `INSERT INTO classrooms (classid, name)
+         VALUES ($1, $2) RETURNING classid, name`,
+        [classid, name?.trim() || ''],
+    );
+    return rows[0];
 }
 
 export async function classroomExists(classid: string): Promise<boolean> {
-  const { rows } = await pool.query(`SELECT 1 FROM classrooms WHERE classid = $1`, [classid]);
-  return rows.length > 0;
+    const {rows} = await pool.query(`SELECT 1
+                                     FROM classrooms
+                                     WHERE classid = $1`, [classid]);
+    return rows.length > 0;
 }
 
 /** 确保教室存在:S 端首次连接时自动登记(不存在则插入空名称教室) */
 export async function ensureClassroom(classid: string): Promise<void> {
-  await pool.query(
-    `INSERT INTO classrooms (classid, name) VALUES ($1, '') ON CONFLICT (classid) DO NOTHING`,
-    [classid],
-  );
+    await pool.query(
+        `INSERT INTO classrooms (classid, name)
+         VALUES ($1, '') ON CONFLICT (classid) DO NOTHING`,
+        [classid],
+    );
 }
 
 export async function getClassroomStatus(classid: string): Promise<ClassroomStatus> {
-  const { rows } = await pool.query(`SELECT classid, name FROM classrooms WHERE classid = $1`, [classid]);
-  if (rows.length === 0) throw new Error('教室不存在');
-  return { classid: rows[0].classid, name: rows[0].name, online: isSOnline(classid) };
+    const {rows} = await pool.query(`SELECT classid, name
+                                     FROM classrooms
+                                     WHERE classid = $1`, [classid]);
+    if (rows.length === 0) throw new Error('教室不存在');
+    return {classid: rows[0].classid, name: rows[0].name, online: isSOnline(classid)};
 }
 
 export async function listClassrooms(): Promise<ClassroomStatus[]> {
-  const { rows } = await pool.query(`SELECT classid, name FROM classrooms ORDER BY created_at ASC`);
-  return rows.map((r) => ({ classid: r.classid, name: r.name, online: isSOnline(r.classid) }));
+    const {rows} = await pool.query(`SELECT classid, name
+                                     FROM classrooms
+                                     ORDER BY created_at ASC`);
+    return rows.map((r) => ({classid: r.classid, name: r.name, online: isSOnline(r.classid)}));
 }
 
 export async function renameClassroom(classid: string, name: string): Promise<void> {
-  await pool.query(`UPDATE classrooms SET name = $1 WHERE classid = $2`, [name.trim(), classid]);
+    await pool.query(`UPDATE classrooms
+                      SET name = $1
+                      WHERE classid = $2`, [name.trim(), classid]);
+}
+
+/**
+ * 删除教室。schema 里 students / presets / calls / teacher_classroom 均以
+ * ON DELETE CASCADE 引用 classrooms,因此这一条 DELETE 会级联清空该教室的全部关联数据
+ * (学生名单、预设、教师授权、呼叫记录)。调用方需自行提示用户不可恢复。
+ */
+export async function deleteClassroom(classid: string): Promise<void> {
+    const {rowCount} = await pool.query(`DELETE
+                                         FROM classrooms
+                                         WHERE classid = $1`, [classid]);
+    if ((rowCount ?? 0) === 0) throw new Error('教室不存在');
 }

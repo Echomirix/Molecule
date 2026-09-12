@@ -1,14 +1,9 @@
-import type { IncomingMessage } from 'node:http';
-import type { Server } from 'node:http';
-import { WebSocketServer, WebSocket } from 'ws';
-import { pool } from './db.js';
-import {
-  registerS, unregisterS, registerC, unregisterC,
-} from './services/wsHub.js';
-import {
-  markPlaying, markPlayed, listQueued, resetPlayingOnConnect,
-} from './services/calls.js';
-import { ensureClassroom } from './services/classrooms.js';
+import type {IncomingMessage, Server} from 'node:http';
+import {WebSocket, WebSocketServer} from 'ws';
+import {pool} from './db.js';
+import {registerC, registerS, unregisterC, unregisterS,} from './services/wsHub.js';
+import {listQueued, markPlayed, markPlaying, resetPlayingOnConnect,} from './services/calls.js';
+import {ensureClassroom} from './services/classrooms.js';
 
 /**
  * WebSocket 中转:
@@ -16,136 +11,140 @@ import { ensureClassroom } from './services/classrooms.js';
  *  - S 端连接:  /ws?classid=<classid>       校验教室存在后按教室注册,接收 call.created/cancel
  */
 export function attachWebSocket(server: Server): void {
-  const wss = new WebSocketServer({ noServer: true });
+    const wss = new WebSocketServer({noServer: true});
 
-  server.on('upgrade', (req: IncomingMessage, socket, head) => {
-    const url = new URL(req.url ?? '', 'http://localhost');
-    if (url.pathname !== '/ws') {
-      socket.destroy();
-      return;
-    }
-    const token = url.searchParams.get('token');
-    const classid = url.searchParams.get('classid');
+    server.on('upgrade', (req: IncomingMessage, socket, head) => {
+        const url = new URL(req.url ?? '', 'http://localhost');
+        if (url.pathname !== '/ws') {
+            socket.destroy();
+            return;
+        }
+        const token = url.searchParams.get('token');
+        const classid = url.searchParams.get('classid');
 
-    // 区分 C / S
-    if (classid) {
-      handleSUpgrade(req, socket, head, classid, wss);
-    } else if (token) {
-      handleCUpgrade(req, socket, head, token, wss);
-    } else {
-      socket.destroy();
-    }
-  });
+        // 区分 C / S
+        if (classid) {
+            handleSUpgrade(req, socket, head, classid, wss);
+        } else if (token) {
+            handleCUpgrade(req, socket, head, token, wss);
+        } else {
+            socket.destroy();
+        }
+    });
 
-  wss.on('connection', (ws, req) => {
-    const meta = (ws as any)._meta as { kind: 's' | 'c'; classid?: string; teacherId?: string };
-    if (!meta) {
-      ws.close(4000, '未识别连接');
-      return;
-    }
-    if (meta.kind === 's') {
-      handleSConnection(ws, meta.classid!);
-    } else {
-      handleCConnection(ws, meta.teacherId!);
-    }
-  });
+    wss.on('connection', (ws, req) => {
+        const meta = (ws as any)._meta as { kind: 's' | 'c'; classid?: string; teacherId?: string };
+        if (!meta) {
+            ws.close(4000, '未识别连接');
+            return;
+        }
+        if (meta.kind === 's') {
+            handleSConnection(ws, meta.classid!);
+        } else {
+            handleCConnection(ws, meta.teacherId!);
+        }
+    });
 }
 
 function handleSUpgrade(req: IncomingMessage, socket: any, head: Buffer, classid: string, wss: WebSocketServer): void {
-  void (async () => {
-    // 校验 classid 为合法 UUID;不存在则自动注册(S 端首次连接即登记教室)
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(classid)) {
-      socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-    await ensureClassroom(classid);
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      (ws as any)._meta = { kind: 's', classid };
-      wss.emit('connection', ws, req);
+    void (async () => {
+        // 校验 classid 为合法 UUID;不存在则自动注册(S 端首次连接即登记教室)
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(classid)) {
+            socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+            socket.destroy();
+            return;
+        }
+        await ensureClassroom(classid);
+        wss.handleUpgrade(req, socket, head, (ws) => {
+            (ws as any)._meta = {kind: 's', classid};
+            wss.emit('connection', ws, req);
+        });
+    })().catch((err) => {
+        console.error('[ws] S 升级处理失败:', err);
+        socket.destroy();
     });
-  })().catch((err) => {
-    console.error('[ws] S 升级处理失败:', err);
-    socket.destroy();
-  });
 }
 
 function handleCUpgrade(req: IncomingMessage, socket: any, head: Buffer, token: string, wss: WebSocketServer): void {
-  void (async () => {
-    const { rows } = await pool.query(
-      `SELECT t.id, t.disabled FROM teacher_tokens tk JOIN teachers t ON t.id = tk.teacher_id WHERE tk.token = $1`,
-      [token],
-    );
-    if (rows.length === 0 || rows[0].disabled) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      (ws as any)._meta = { kind: 'c', teacherId: rows[0].id };
-      wss.emit('connection', ws, req);
-    });
-  })();
+    void (async () => {
+        const {rows} = await pool.query(
+            `SELECT t.id, t.disabled
+             FROM teacher_tokens tk
+                      JOIN teachers t ON t.id = tk.teacher_id
+             WHERE tk.token = $1`,
+            [token],
+        );
+        if (rows.length === 0 || rows[0].disabled) {
+            socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+            socket.destroy();
+            return;
+        }
+        wss.handleUpgrade(req, socket, head, (ws) => {
+            (ws as any)._meta = {kind: 'c', teacherId: rows[0].id};
+            wss.emit('connection', ws, req);
+        });
+    })();
 }
 
 function handleSConnection(ws: WebSocket, classid: string): void {
-  registerS(classid, ws);
-  void (async () => {
-    // 上线:重置该教室 playing -> queued,并推送当前 queued 列表补播
-    await resetPlayingOnConnect(classid);
-    const queued = await listQueued(classid);
-    if (queued.length > 0) {
-      ws.send(JSON.stringify({ type: 'queue.sync', calls: queued }));
-    }
-  })().catch((err) => console.error('[ws] S 上线补播失败:', err));
+    registerS(classid, ws);
+    void (async () => {
+        // 上线:重置该教室 playing -> queued,并推送当前 queued 列表补播
+        await resetPlayingOnConnect(classid);
+        const queued = await listQueued(classid);
+        if (queued.length > 0) {
+            ws.send(JSON.stringify({type: 'queue.sync', calls: queued}));
+        }
+    })().catch((err) => console.error('[ws] S 上线补播失败:', err));
 
-  ws.on('message', (data) => {
-    void handleSMessage(ws, classid, data).catch((err) => console.error('[ws] S 消息处理失败:', err));
-  });
-  ws.on('close', () => unregisterS(classid, ws));
-  ws.on('error', () => unregisterS(classid, ws));
+    ws.on('message', (data) => {
+        void handleSMessage(ws, classid, data).catch((err) => console.error('[ws] S 消息处理失败:', err));
+    });
+    ws.on('close', () => unregisterS(classid, ws));
+    ws.on('error', () => unregisterS(classid, ws));
 }
 
 async function handleSMessage(ws: WebSocket, classid: string, data: any): Promise<void> {
-  let msg: any;
-  try {
-    msg = JSON.parse(data.toString());
-  } catch {
-    return;
-  }
-  switch (msg.type) {
-    case 'call.playing':
-      await markPlaying(String(msg.call_id), classid);
-      break;
-    case 'call.played':
-      await markPlayed(String(msg.call_id), classid);
-      break;
-    case 'player.status':
-      // 心跳/状态上报,暂仅日志
-      break;
-    default:
-      break;
-  }
+    let msg: any;
+    try {
+        msg = JSON.parse(data.toString());
+    } catch {
+        return;
+    }
+    switch (msg.type) {
+        case 'call.playing':
+            await markPlaying(String(msg.call_id), classid);
+            break;
+        case 'call.played':
+            await markPlayed(String(msg.call_id), classid);
+            break;
+        case 'player.status':
+            // 心跳/状态上报,暂仅日志
+            break;
+        default:
+            break;
+    }
 }
 
 function handleCConnection(ws: WebSocket, teacherId: string): void {
-  registerC(teacherId, ws);
-  ws.on('close', () => unregisterC(teacherId, ws));
-  ws.on('error', () => unregisterC(teacherId, ws));
-  // C 端只接收推送,不处理上行(除心跳 pong)
-  ws.on('message', (data) => {
-    try {
-      const msg = JSON.parse(data.toString());
-      if (msg.type === 'ping') ws.send(JSON.stringify({ type: 'pong' }));
-    } catch { /* ignore */ }
-  });
+    registerC(teacherId, ws);
+    ws.on('close', () => unregisterC(teacherId, ws));
+    ws.on('error', () => unregisterC(teacherId, ws));
+    // C 端只接收推送,不处理上行(除心跳 pong)
+    ws.on('message', (data) => {
+        try {
+            const msg = JSON.parse(data.toString());
+            if (msg.type === 'ping') ws.send(JSON.stringify({type: 'pong'}));
+        } catch { /* ignore */
+        }
+    });
 }
 
 /** 心跳清理:定期清理断开连接(ws 库自带,此处提供 server 端 ping) */
 export function startHeartbeat(wss: WebSocketServer): NodeJS.Timeout {
-  return setInterval(() => {
-    for (const ws of wss.clients) {
-      if (ws.readyState === WebSocket.OPEN) ws.ping();
-    }
-  }, 30_000);
+    return setInterval(() => {
+        for (const ws of wss.clients) {
+            if (ws.readyState === WebSocket.OPEN) ws.ping();
+        }
+    }, 30_000);
 }

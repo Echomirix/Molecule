@@ -26,8 +26,9 @@ cp .env.example .env        # 配置 DATABASE_URL 等
 npm install --ignore-scripts
 npm run migrate             # 应用 schema(需先建好 callsystem 数据库)
 npm run build
-npm start                   # 启动 http://0.0.0.0:3000
+npm start                   # 启动 http://0.0.0.0:3000(托管 public/ 构建产物)
 npm test                    # 单元测试
+npm run dev                 # 开发:并行拉起服务器热重载 + 前端 Vite dev server
 ```
 
 > 注:若本地无 PostgreSQL,先用 `psql -c "CREATE DATABASE callsystem"` 建库。
@@ -38,7 +39,8 @@ npm test                    # 单元测试
 cd client
 npm install --ignore-scripts
 npm run build               # 产物输出到 server/public
-# 开发模式:npm run dev(代理 /api 与 /ws 到 127.0.0.1:3000)
+# 仅调试前端:npm run dev(代理 /api 与 /ws 到 127.0.0.1:3000)
+# 整套开发请在 server/ 下执行 npm run dev,会自动拉起本 dev server
 ```
 
 前端有两个入口(同一 Vite 项目):

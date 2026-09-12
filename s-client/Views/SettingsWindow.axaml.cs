@@ -19,8 +19,20 @@ public partial class SettingsWindow : Window
         ScreenModeBox.SelectedIndex = Math.Clamp(App.Settings.ScreenMode, 0, 2);
         BufferBox.IsChecked = App.Settings.BufferEnabled;
         AutoStartBox.IsChecked = AutoStart.IsEnabled();   // 以注册表为准
+        ToastSettingText.Text = NativeToast.DescribeSetting();
         ClassIdText.Text = App.Settings.Classid;
         HintText.Text = "";
+    }
+
+    /// <summary>发送一条测试通知:用于现场确认系统是否放行本应用的通知横幅</summary>
+    private void OnTestToastClicked(object? sender, RoutedEventArgs e)
+    {
+        var ok = NativeToast.TryShow("测试通知", "看到这条横幅说明系统通知正常");
+        HintText.Foreground = new SolidColorBrush(Color.Parse(ok ? "#34C759" : "#FF3B30"));
+        HintText.Text = ok
+            ? "已发送测试通知,请查看屏幕右下角"
+            : "发送失败:请在「设置 → 系统 → 通知」中允许本应用通知";
+        ToastSettingText.Text = NativeToast.DescribeSetting();
     }
 
     private async void OnCopyClicked(object? sender, RoutedEventArgs e)

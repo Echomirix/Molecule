@@ -133,6 +133,34 @@ public static class NativeToast
         });
     }
 
+    /// <summary>
+    /// 当前系统通知设置状态(供设置窗口展示,便于现场判断通知被谁关掉了)。
+    /// 非 Enabled 时通知不会弹横幅,而代码无法绕过。
+    /// </summary>
+    public static string DescribeSetting()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063)) return "系统版本过低(需 Win10 1703+)";
+
+        try
+        {
+            EnsureRegistered();
+            var notifier = ToastNotificationManager.CreateToastNotifier(Aumid);
+            return notifier.Setting switch
+            {
+                NotificationSetting.Enabled => "已启用",
+                NotificationSetting.DisabledForApplication => "已关闭(应用级)",
+                NotificationSetting.DisabledForUser => "已关闭(用户级)",
+                NotificationSetting.DisabledByGroupPolicy => "已关闭(组策略)",
+                NotificationSetting.DisabledByManifest => "已关闭(清单)",
+                _ => notifier.Setting.ToString(),
+            };
+        }
+        catch (Exception ex)
+        {
+            return $"不可用:{ex.Message}";
+        }
+    }
+
     /// <summary>注册 AUMID(幂等,只做一次)</summary>
     private static void EnsureRegistered()
     {

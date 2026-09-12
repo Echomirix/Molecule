@@ -41,6 +41,19 @@
                            FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
             </StackPanel>
 
+            <!-- 通知诊断 -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="系统通知" FontSize="14" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Background="#E5E5EA" Content="发送测试通知" CornerRadius="8" FontSize="12" Padding="12,6"
+                            Click="OnTestToastClicked" />
+                    <TextBlock x:Name="ToastSettingText" FontSize="12" Foreground="#8E8E93"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap"
+                           Text="点按后应弹出 Windows 通知横幅。若状态不是「已启用」,请在「设置 → 系统 → 通知」中允许本应用通知。" />
+            </StackPanel>
+
             <!-- 教室编号 -->
             <StackPanel Spacing="6">
                 <TextBlock Text="教室编号" FontSize="14" FontWeight="SemiBold" />

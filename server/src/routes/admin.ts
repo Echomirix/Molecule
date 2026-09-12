@@ -17,7 +17,7 @@ import {
     unauthorizeClassroom,
     updateTeacher,
 } from '../services/admin.js';
-import {createBindCode} from '../services/teachers.js';
+import {authorizedClassrooms, createBindCode} from '../services/teachers.js';
 import {deleteClassroom, listClassrooms, renameClassroom} from '../services/classrooms.js';
 
 export const adminRouter = Router();
@@ -156,6 +156,15 @@ adminRouter.delete('/teachers/:id/devices', async (req, res, next) => {
         const n = await revokeAllDevices(req.params.id);
         await audit('device.revoke_all', 'teacher', req.params.id, {count: n})(req);
         res.json({revoked: n});
+    } catch (err) {
+        next(err);
+    }
+});
+
+/** GET /api/admin/teachers/:id/classrooms — 该教师已授权的教室(授权弹窗回填用) */
+adminRouter.get('/teachers/:id/classrooms', async (req, res, next) => {
+    try {
+        res.json({items: await authorizedClassrooms(req.params.id)});
     } catch (err) {
         next(err);
     }

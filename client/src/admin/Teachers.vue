@@ -45,6 +45,8 @@ const formName = ref('');
 const bindCode = ref('');
 const devices = ref<Device[]>([]);
 const authorizeIds = ref<string[]>([]);
+/** 打开弹窗时该教师已授权的教室,用于提交时算差异(新增 / 取消) */
+const originalIds = ref<string[]>([]);
 
 async function load() {
   loading.value = true;
@@ -135,19 +137,50 @@ async function revokeAll() {
 // 授权
 async function openAuthorize(t: Teacher) {
   current.value = t;
-  // 后端为增量授权(ON CONFLICT DO NOTHING),勾选即追加;暂不支持在弹窗内取消已有授权
   authorizeIds.value = [];
+  originalIds.value = [];
   showAuthorize.value = true;
+  try {
+    // 回填已授权教室(复选框选中):取消勾选即为取消授权
+    const r = await api<{ items: Classroom[] }>(`/api/admin/teachers/${t.id}/classrooms`);
+    const ids = r.items.map((c) => c.classid);
+    authorizeIds.value = ids;
+    originalIds.value = [...ids];
+  } catch (e: any) {
+    notify(e.message ?? '加载已授权教室失败', 'error');
+  }
 }
 
 async function doAuthorize() {
-  await api(`/api/admin/teachers/${current.value!.id}/authorize`, {
-    method: 'POST',
-    body: {classroom_ids: authorizeIds.value},
-  });
-  showAuthorize.value = false;
-  notify('已更新授权');
-  load();
+  const id = current.value!.id;
+  const next = new Set(authorizeIds.value);
+  const prev = new Set(originalIds.value);
+  const toAdd = Array.from(next).filter((cid) => !prev.has(cid));
+  const toRemove = Array.from(prev).filter((cid) => !next.has(cid));
+
+  // 没有任何变化就直接关窗,避免产生空的授权/取消请求与审计记录
+  if (toAdd.length === 0 && toRemove.length === 0) {
+    showAuthorize.value = false;
+    return;
+  }
+
+  try {
+    // 只提交变化部分:新增走批量接口,取消逐个删除(后端暂未提供批量取消)
+    if (toAdd.length > 0) {
+      await api(`/api/admin/teachers/${id}/authorize`, {
+        method: 'POST',
+        body: {classroom_ids: toAdd},
+      });
+    }
+    for (const cid of toRemove) {
+      await api(`/api/admin/teachers/${id}/authorize/${cid}`, {method: 'DELETE'});
+    }
+    showAuthorize.value = false;
+    notify(`已更新授权(新增 ${toAdd.length} · 取消 ${toRemove.length})`);
+    load();
+  } catch (e: any) {
+    notify(e.message ?? '更新授权失败', 'error');
+  }
 }
 
 function openCreate() {
@@ -284,7 +317,9 @@ function openBindCode(t: Teacher) {
 
     <!-- 授权 -->
     <Modal v-model="showAuthorize" :title="`授权 · ${current?.name}`">
-      <p class="caption" style="margin-bottom: 12px">勾选该教师可使用的教室</p>
+      <p class="caption" style="margin-bottom: 12px">
+        勾选即授权,取消勾选即取消授权。已授权的教室默认选中(当前 {{ originalIds.length }} 间)。
+      </p>
       <div v-if="classrooms.length === 0" class="empty">
         暂无可授权的教室。请先启动教室 S 端(首次连接会自动登记教室),再回到此处授权。
       </div>

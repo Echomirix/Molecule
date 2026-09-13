@@ -63,7 +63,7 @@
             <Grid RowDefinitions="Auto,*">
                 <!-- 头部:标题 + 设置 + 收起 -->
                 <Grid ColumnDefinitions="*,Auto,Auto">
-                    <TextBlock Text="教室呼叫" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Text="Molecule" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
                     <Button Grid.Column="1" ToolTip.Tip="设置" Background="Transparent"
                             Content="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="14"
                             Foreground="#8E8E93" Padding="6" Click="OnSettingsClicked" />

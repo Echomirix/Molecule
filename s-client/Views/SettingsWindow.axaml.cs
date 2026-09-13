@@ -1,6 +1,9 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using SClient.Utils;
 
 namespace SClient.Views;
@@ -45,8 +48,35 @@ public partial class SettingsWindow : Window
         HintText.Text = "已复制教室编号";
     }
 
+    /// <summary>
+    ///     点击非输入区域时主动清除焦点。
+    ///     Avalonia 与浏览器 / Windows 原生不同:点击不可聚焦的元素(TextBlock、面板、空白处)
+    ///     不会转移键盘焦点,于是 NumericUpDown 会一直停在编辑态 —— 表现就是"点其他地方不失焦",
+    ///     而它内部的文本也始终没有提交(点保存时读到的还是旧值)。
+    /// </summary>
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        if (!IsInputElement(e.Source as Visual)) FocusManager?.ClearFocus();
+    }
+
+    /// <summary>沿可视树判断点击源是否属于输入类控件;它们自己会获取焦点,无需干预</summary>
+    private static bool IsInputElement(Visual? source)
+    {
+        for (var v = source; v != null; v = v.GetVisualParent())
+        {
+            if (v is TextBox or NumericUpDown or ComboBox or CheckBox or Button) return true;
+            if (v is Window) break;
+        }
+
+        return false;
+    }
+
     private void OnSaveClicked(object? sender, RoutedEventArgs e)
     {
+        // 兜底:确保 NumericUpDown 已把输入框里的文本提交为 Value
+        FocusManager?.ClearFocus();
+
         var url = ServerUrlBox.Text?.Trim() ?? "";
         if (string.IsNullOrEmpty(url) || !(url.StartsWith("ws://") || url.StartsWith("wss://")))
         {

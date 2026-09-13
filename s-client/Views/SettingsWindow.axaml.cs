@@ -72,9 +72,26 @@ public partial class SettingsWindow : Window
         return false;
     }
 
+    /// <summary>
+    ///     读取数字输入框的当前值。
+    ///     NumericUpDown 只在失焦时才把输入文本提交成 Value(见其 OnLostFocus 里的 CommitInput),
+    ///     而 Avalonia 点击不可聚焦元素又不会转移焦点 —— 因此直接读 Value 有拿到旧值的风险。
+    ///     Text 是随输入实时同步的,这里以它为准,解析失败才回退到 Value。
+    /// </summary>
+    private static decimal? ReadNumber(NumericUpDown box)
+    {
+        var text = box.Text?.Trim();
+        if (!string.IsNullOrEmpty(text) && decimal.TryParse(text, out var parsed)) return parsed;
+        return box.Value;
+    }
+
     private void OnSaveClicked(object? sender, RoutedEventArgs e)
     {
-        // 兜底:确保 NumericUpDown 已把输入框里的文本提交为 Value
+        // 必须在结束编辑之前取数:失焦会把无法解析的文本回退成旧值。
+        var repeatCount = ReadNumber(RepeatCountBox);
+        var repeatInterval = ReadNumber(RepeatIntervalBox);
+
+        // 结束编辑态:合法值会提交到 Value,非法值回退显示
         FocusManager?.ClearFocus();
 
         var url = ServerUrlBox.Text?.Trim() ?? "";
@@ -92,8 +109,8 @@ public partial class SettingsWindow : Window
         App.Settings.ServerUrl = url;
         App.Settings.ScreenMode = ScreenModeBox.SelectedIndex >= 0 ? ScreenModeBox.SelectedIndex : 0;
         App.Settings.BufferEnabled = BufferBox.IsChecked == true;
-        App.Settings.AudioRepeatCount = (int)(RepeatCountBox.Value ?? 1m);
-        App.Settings.AudioRepeatIntervalSec = (double)(RepeatIntervalBox.Value ?? 2m);
+        App.Settings.AudioRepeatCount = (int)(repeatCount ?? 1m);
+        App.Settings.AudioRepeatIntervalSec = (double)(repeatInterval ?? 2m);
         App.Settings.SetupCompleted = true; // 标记已完成首次配置,后续启动不再自动弹出
         App.Settings.Save();
 

@@ -10,7 +10,7 @@ import {ensureClassroom} from './services/classrooms.js';
  *  - C 端连接:  /ws?token=<teacher_token>   鉴权后按教师注册,接收队列推送
  *  - S 端连接:  /ws?classid=<classid>       校验教室存在后按教室注册,接收 call.created/cancel
  */
-export function attachWebSocket(server: Server): void {
+export function attachWebSocket(server: Server): WebSocketServer {
     const wss = new WebSocketServer({noServer: true});
 
     server.on('upgrade', (req: IncomingMessage, socket, head) => {
@@ -38,12 +38,21 @@ export function attachWebSocket(server: Server): void {
             ws.close(4000, '未识别连接');
             return;
         }
+        // 心跳标记:收到协议层 Pong 即视为存活(判定与清理见 startHeartbeat)。
+        // ws 库不会自动维护这个标记,必须自己挂 pong 监听。
+        (ws as any).isAlive = true;
+        ws.on('pong', () => {
+            (ws as any).isAlive = true;
+        });
+
         if (meta.kind === 's') {
             handleSConnection(ws, meta.classid!);
         } else {
             handleCConnection(ws, meta.teacherId!);
         }
     });
+
+    return wss;
 }
 
 function handleSUpgrade(req: IncomingMessage, socket: any, head: Buffer, classid: string, wss: WebSocketServer): void {
@@ -140,11 +149,25 @@ function handleCConnection(ws: WebSocket, teacherId: string): void {
     });
 }
 
-/** 心跳清理:定期清理断开连接(ws 库自带,此处提供 server 端 ping) */
+/**
+ * 心跳:每 30 秒对所有连接发一次协议层 Ping,并断开上一轮没回 Pong 的连接。
+ *
+ * 半开连接(TCP 已断但进程收不到 close,常见于 NAT 超时、代理/防火墙静默丢包、
+ * 网线被拔)只能靠这个发现 —— 否则连接会一直留在 wsHub 注册表里,推送发不出去,
+ * 教室还会被 isSOnline 误判为"在线";S 端也就拿不到补播。
+ *
+ * 必须在 attachWebSocket 返回后、连接建立前启动(connect 监听已在 attachWebSocket 里挂好)。
+ */
 export function startHeartbeat(wss: WebSocketServer): NodeJS.Timeout {
     return setInterval(() => {
         for (const ws of wss.clients) {
-            if (ws.readyState === WebSocket.OPEN) ws.ping();
+            if (ws.readyState !== WebSocket.OPEN) continue;
+            if ((ws as any).isAlive === false) {
+                ws.terminate(); // 连续两轮无响应:直接断开,触发 close → 从注册表移除
+                continue;
+            }
+            (ws as any).isAlive = false;
+            ws.ping();
         }
     }, 30_000);
 }

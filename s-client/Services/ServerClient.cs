@@ -51,7 +51,28 @@ public class ServerClient
                 await _ws.ConnectAsync(new Uri(WsUrl), token);
                 OnConnectionChanged?.Invoke(true);
                 retryDelay = TimeSpan.FromSeconds(1);
-                await ReceiveLoopAsync(_ws, token);
+
+                // 心跳与接收并行:教室呼叫是低频事件,链路经常长时间没有业务数据,
+                // 而 NAT / 代理 / 防火墙会静默丢弃空闲连接(表现为"教室莫名离线,
+                // 要等下一条消息或超时才恢复")。定期上报让链路保持活跃。
+                using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                var heartbeat = HeartbeatLoopAsync(heartbeatCts.Token);
+                try
+                {
+                    await ReceiveLoopAsync(_ws, token);
+                }
+                finally
+                {
+                    heartbeatCts.Cancel();
+                    try
+                    {
+                        await heartbeat;
+                    }
+                    catch
+                    {
+                        /* 取消导致的异常,忽略 */
+                    }
+                }
             }
             catch when (!token.IsCancellationRequested)
             {
@@ -60,6 +81,34 @@ public class ServerClient
                 await Task.Delay(retryDelay, token).ContinueWith(_ => { });
                 retryDelay = TimeSpan.FromSeconds(Math.Min(retryDelay.TotalSeconds * 2, 30));
             }
+    }
+
+    /// <summary>
+    ///     心跳:每 30 秒上报一次 player.status(服务端 handleSMessage 已有该分支)。
+    ///     发送失败不在这里处理 —— 接收循环会感知连接断开并触发重连。
+    /// </summary>
+    private async Task HeartbeatLoopAsync(CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            try
+            {
+                await SendAsync(new {type = "player.status"});
+            }
+            catch
+            {
+                /* 交给接收循环感知并重连 */
+            }
+        }
     }
 
     private async Task ReceiveLoopAsync(ClientWebSocket ws, CancellationToken token)

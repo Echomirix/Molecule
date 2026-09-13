@@ -9,7 +9,7 @@ import {studentsRouter} from './routes/students.js';
 import {presetsRouter} from './routes/presets.js';
 import {classroomsRouter} from './routes/classrooms.js';
 import {adminRouter} from './routes/admin.js';
-import {attachWebSocket} from './ws.js';
+import {attachWebSocket, startHeartbeat} from './ws.js';
 import {cleanupHistory, recoverPending, recoverPlayingTimeout} from './services/calls.js';
 import {hashPassword} from './crypto.js';
 import {ensureSchema} from './schema.js';
@@ -62,7 +62,7 @@ if (config.devMode) {
 app.use(errorHandler);
 
 const server = createServer(app);
-attachWebSocket(server);
+const wss = attachWebSocket(server);
 
 async function ensureInitialAdmin(): Promise<void> {
     const {rows} = await pool.query(`SELECT count(*) ::int AS c
@@ -105,6 +105,10 @@ async function start(): Promise<void> {
 
     // 启动时恢复 pending / playing 状态
     await recoverPending();
+
+    // WS 心跳:定期 Ping 并断开半开连接(原本 startHeartbeat 从未被调用,
+    // 导致 S 端"莫名离线"后仍被算作在线、推送静默丢失)
+    startHeartbeat(wss);
 
     // 定时任务:playing 超时回退(每 30s)
     setInterval(() => {

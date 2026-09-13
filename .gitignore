@@ -36,9 +36,11 @@ Thumbs.db
 .idea/
 .vs/
 .codewhale/
+# 忽略散落的截图 / 临时图片,但应用图标等资源必须入库
 *.png
 *.jpg
 *.jpeg
+!s-client/Assets/*.png
 
 # 日志
 logs/

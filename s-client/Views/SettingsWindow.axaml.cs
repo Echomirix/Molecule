@@ -18,6 +18,8 @@ public partial class SettingsWindow : Window
         ServerUrlBox.Text = App.Settings.ServerUrl;
         ScreenModeBox.SelectedIndex = Math.Clamp(App.Settings.ScreenMode, 0, 2);
         BufferBox.IsChecked = App.Settings.BufferEnabled;
+        RepeatCountBox.Value = App.Settings.RepeatCountSafe;
+        RepeatIntervalBox.Value = (decimal)App.Settings.RepeatIntervalSafe;
         AutoStartBox.IsChecked = AutoStart.IsEnabled();   // 以注册表为准
         ToastSettingText.Text = NativeToast.DescribeSetting();
         ClassIdText.Text = App.Settings.Classid;
@@ -56,6 +58,8 @@ public partial class SettingsWindow : Window
         App.Settings.ServerUrl = url;
         App.Settings.ScreenMode = ScreenModeBox.SelectedIndex >= 0 ? ScreenModeBox.SelectedIndex : 0;
         App.Settings.BufferEnabled = BufferBox.IsChecked == true;
+        App.Settings.AudioRepeatCount = (int)(RepeatCountBox.Value ?? 1m);
+        App.Settings.AudioRepeatIntervalSec = (double)(RepeatIntervalBox.Value ?? 2m);
         App.Settings.SetupCompleted = true; // 标记已完成首次配置,后续启动不再自动弹出
         App.Settings.Save();
 

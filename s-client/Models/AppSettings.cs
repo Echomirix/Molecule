@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace SClient.Models;
 
@@ -19,6 +20,20 @@ public class AppSettings
 
     /// <summary>磁吸挂件垂直位置(屏幕设备像素;-1 表示未自定义,自动垂直居中)</summary>
     public int PanelY { get; set; } = -1;
+
+    /// <summary>同一条播报的语音重复播放次数(1 = 只播一遍)</summary>
+    public int AudioRepeatCount { get; set; } = 1;
+
+    /// <summary>重复播放之间的静默间隔秒数(仅重复次数 &gt; 1 时生效)</summary>
+    public double AudioRepeatIntervalSec { get; set; } = 2;
+
+    /// <summary>钳制后的重复次数(1-10):防止手改 settings.json 写入非法值</summary>
+    [JsonIgnore]
+    public int RepeatCountSafe => Math.Clamp(AudioRepeatCount, 1, 10);
+
+    /// <summary>钳制后的间隔秒数(0-60)</summary>
+    [JsonIgnore]
+    public double RepeatIntervalSafe => Math.Clamp(AudioRepeatIntervalSec, 0, 60);
 
     /// <summary>是否已完成首次配置(在设置窗口点过一次“保存”后置为 true)</summary>
     public bool SetupCompleted { get; set; }

@@ -34,6 +34,23 @@
                            FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
             </StackPanel>
 
+            <!-- 语音重复播放 -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="语音重复播放" FontSize="14" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="重复次数" FontSize="13" VerticalAlignment="Center" Width="64" />
+                    <NumericUpDown x:Name="RepeatCountBox" Width="140"
+                                   Minimum="1" Maximum="10" Increment="1" FormatString="0" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="间隔(秒)" FontSize="13" VerticalAlignment="Center" Width="64" />
+                    <NumericUpDown x:Name="RepeatIntervalBox" Width="140"
+                                   Minimum="0" Maximum="60" Increment="0.5" FormatString="0.0" />
+                </StackPanel>
+                <TextBlock Text="同一条播报的语音重复几遍、两遍之间静默多久。画面停留时间会自动覆盖全部遍数。"
+                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+            </StackPanel>
+
             <!-- 开机自启动 -->
             <StackPanel Spacing="6">
                 <CheckBox x:Name="AutoStartBox" Content="开机自动启动" />

@@ -315,9 +315,18 @@ public class PlayerStateMachine
 
                 // 合成语音(降级链)
                 var audioPath = await _tts.SynthesizeAsync(call.SpeechText);
-                // 画面持续时间 = max(8s, 语音时长+1s)
+                // 画面持续时间 = max(8s, 语音按设置重复播放的总时长 + 1s)。
+                // 必须把重复次数与间隔算进去,否则第二遍播到一半画面就关了
+                // (音频本身会继续放完,但画面提前消失)。
                 var displaySeconds = 8.0;
-                if (audioPath != null) displaySeconds = Math.Max(8.0, EstimateAudioSeconds(audioPath) + 1.0);
+                if (audioPath != null)
+                {
+                    var repeat = App.Settings?.RepeatCountSafe ?? 1;
+                    var interval = App.Settings?.RepeatIntervalSafe ?? 0;
+                    var total = EstimateAudioSeconds(audioPath) * repeat
+                                + interval * Math.Max(0, repeat - 1);
+                    displaySeconds = Math.Max(8.0, total + 1.0);
+                }
 
                 // 通知 UI 播放(画面 + 声音)
                 OnNowPlayingChanged?.Invoke(new PlaybackRequest

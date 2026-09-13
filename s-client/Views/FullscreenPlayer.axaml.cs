@@ -31,6 +31,11 @@ public partial class FullscreenPlayer : Window
     private IWavePlayer? _waveOut;
     private WaveStream? _waveStream; // 持有 WaveStream 以便释放
 
+    // ---- 语音重复播放(次数 / 间隔见设置) ----
+    private CancellationTokenSource? _audioRepeatCts;
+    private string? _audioPath;
+    private int _audioRemaining; // 本次播报还剩几遍没播
+
     public FullscreenPlayer()
     {
         InitializeComponent();
@@ -298,10 +303,30 @@ public partial class FullscreenPlayer : Window
         }
     }
 
+    /// <summary>
+    ///     播放语音:按设置的重复次数与间隔播放多遍。
+    ///     画面保持不变(不重播入场动画),重复由这里调度;每一遍都新建 reader / WaveOut ——
+    ///     语音只有几秒、播报又是低频事件,比复用设备重播更可靠。
+    /// </summary>
     private void PlayAudio(string? path)
     {
         StopAudio();
+        _audioPath = null;
+        _audioRemaining = 0;
         if (string.IsNullOrEmpty(path)) return;
+
+        _audioPath = path;
+        _audioRemaining = App.Settings?.RepeatCountSafe ?? 1;
+        StartAudioPass();
+    }
+
+    /// <summary>播放一遍;播完后若还有剩余次数,按设置的间隔排下一遍</summary>
+    private void StartAudioPass()
+    {
+        var path = _audioPath;
+        if (path == null || _audioRemaining <= 0) return;
+
+        _audioRemaining--;
         try
         {
             WaveStream reader = path.EndsWith(".mp3")
@@ -314,7 +339,10 @@ public partial class FullscreenPlayer : Window
             // 加身份判断:避免旧设备的"停止"回调把刚开始播放的新音频一起停掉。
             waveOut.PlaybackStopped += (_, _) => Dispatcher.UIThread.Post(() =>
             {
-                if (ReferenceEquals(_waveOut, waveOut)) StopAudio();
+                if (!ReferenceEquals(_waveOut, waveOut)) return;
+                var more = _audioRemaining; // 必须在释放资源之前取出(StopAudio 会清零)
+                ReleaseAudioResources();
+                if (more > 0) ScheduleNextAudioPass();
             });
             _waveOut = waveOut;
             waveOut.Init(reader);
@@ -322,11 +350,53 @@ public partial class FullscreenPlayer : Window
         }
         catch
         {
-            StopAudio(); // 失败时清理已创建的资源
+            StopAudio(); // 失败时清理已创建的资源(不重试)
         }
     }
 
+    /// <summary>按设置的间隔排下一遍播放(可被停止 / 新播报取消)</summary>
+    private void ScheduleNextAudioPass()
+    {
+        var interval = App.Settings?.RepeatIntervalSafe ?? 0;
+        CancelPendingAudioPass();
+        var cts = new CancellationTokenSource();
+        _audioRepeatCts = cts;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (interval > 0) await Task.Delay(TimeSpan.FromSeconds(interval), cts.Token);
+                if (!cts.Token.IsCancellationRequested) Dispatcher.UIThread.Post(StartAudioPass);
+            }
+            catch (OperationCanceledException)
+            {
+                /* 已被停止或新播报取代 */
+            }
+        }, cts.Token);
+    }
+
+    /// <summary>
+    ///     停止音频并取消待播的下一遍。
+    ///     注意:BeginDismiss 刻意不调用它 —— 收起画面时语音(含重复)要继续播完,不能截断。
+    /// </summary>
     private void StopAudio()
+    {
+        CancelPendingAudioPass();
+        ReleaseAudioResources();
+        _audioPath = null;
+        _audioRemaining = 0;
+    }
+
+    private void CancelPendingAudioPass()
+    {
+        _audioRepeatCts?.Cancel();
+        _audioRepeatCts?.Dispose();
+        _audioRepeatCts = null;
+    }
+
+    /// <summary>只释放当前这一遍的播放设备与流(不影响重复调度状态)</summary>
+    private void ReleaseAudioResources()
     {
         // 先摘引用再释放,重复调用/回调重入都是安全的
         var waveOut = _waveOut;

@@ -378,6 +378,7 @@ public partial class MainWindow : Window
         _trayIcon = new TrayIcon
         {
             ToolTipText = "教室呼叫显示端",
+            Icon = this.Icon, // 复用窗口图标(来自 Assets/app.png)
             Menu = menu,
             IsVisible = true
         };

@@ -10,6 +10,8 @@
         <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
         <AssemblyName>ClassCallDisplay</AssemblyName>
         <RootNamespace>SClient</RootNamespace>
+        <!-- 应用图标(exe / 任务栏 / 原生通知都取它):多尺寸 ico,由 client/public/icon-512.png 生成 -->
+        <ApplicationIcon>Assets/app.ico</ApplicationIcon>
         <PublishSingleFile>true</PublishSingleFile>
         <SelfContained>true</SelfContained>
         <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -18,6 +20,11 @@
         <SupportedOSPlatformVersion>7.0</SupportedOSPlatformVersion>
         <NoWarn>$(NoWarn);CA1416</NoWarn>
     </PropertyGroup>
+
+    <ItemGroup>
+        <!-- 窗口图标与托盘图标(Avalonia 资源:avares://ClassCallDisplay/Assets/app.png) -->
+        <AvaloniaResource Include="Assets/app.png" />
+    </ItemGroup>
 
     <ItemGroup>
         <PackageReference Include="Avalonia" Version="11.1.3" />

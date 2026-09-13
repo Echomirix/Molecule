@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="SClient.Views.SettingsWindow"
+        Icon="/Assets/app.png"
         Width="420" Height="520"
         WindowStartupLocation="CenterScreen"
         CanResize="False"

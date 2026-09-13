@@ -74,8 +74,13 @@ public class ServerClient
                     }
                 }
             }
-            catch when (!token.IsCancellationRequested)
+            catch (Exception)
             {
+                // 主动停止(Restart / 退出)引发的异常:直接结束循环。
+                // 用异常类型无关的写法兜住 dispose / 取消 / 连接失败的所有路径,
+                // 避免 Restart 时抛出未被观察的 Task 异常。
+                if (token.IsCancellationRequested) break;
+
                 OnConnectionChanged?.Invoke(false);
                 // 指数退避重连
                 await Task.Delay(retryDelay, token).ContinueWith(_ => { });
@@ -234,5 +239,16 @@ public class ServerClient
         catch
         {
         }
+    }
+
+    /// <summary>
+    ///     用当前设置重新建立连接。
+    ///     服务器地址只在建连时读取,不重连的话旧连接会一直指向老地址,
+    ///     要等它自己断开(指数退避最长 30 秒)才会切换到新地址。
+    /// </summary>
+    public void Restart()
+    {
+        Stop();
+        _ = StartAsync();
     }
 }

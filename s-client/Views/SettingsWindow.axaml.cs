@@ -85,6 +85,10 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        // 服务器地址是"建立连接时"读取的:改了必须立刻重连,
+        // 否则旧连接会一直指向老地址,要等它自己断开(最长 30 秒退避)才换。
+        var urlChanged = !string.Equals(App.Settings.ServerUrl, url, StringComparison.Ordinal);
+
         App.Settings.ServerUrl = url;
         App.Settings.ScreenMode = ScreenModeBox.SelectedIndex >= 0 ? ScreenModeBox.SelectedIndex : 0;
         App.Settings.BufferEnabled = BufferBox.IsChecked == true;
@@ -92,6 +96,9 @@ public partial class SettingsWindow : Window
         App.Settings.AudioRepeatIntervalSec = (double)(RepeatIntervalBox.Value ?? 2m);
         App.Settings.SetupCompleted = true; // 标记已完成首次配置,后续启动不再自动弹出
         App.Settings.Save();
+
+        // 其余配置(播放屏幕、下课缓冲、语音重复)都在使用处实时读取,无需额外处理
+        if (urlChanged) App.Server.Restart();
 
         // 开机自启动:写当前用户注册表 Run 项
         if (!AutoStart.SetEnabled(AutoStartBox.IsChecked == true))

@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.VisualTree;
+using SClient.Models;
 using SClient.Utils;
 
 namespace SClient.Views;
@@ -19,6 +20,8 @@ public partial class SettingsWindow : Window
     private void OnLoaded(object? sender, EventArgs e)
     {
         ServerUrlBox.Text = App.Settings.ServerUrl;
+        EdgeModeBox.IsChecked = App.Settings.EdgeMode;
+        PollIntervalBox.Value = App.Settings.PollIntervalSafe;
         ScreenModeBox.SelectedIndex = Math.Clamp(App.Settings.ScreenMode, 0, 2);
         BufferBox.IsChecked = App.Settings.BufferEnabled;
         RepeatCountBox.Value = App.Settings.RepeatCountSafe;
@@ -90,23 +93,39 @@ public partial class SettingsWindow : Window
         // 必须在结束编辑之前取数:失焦会把无法解析的文本回退成旧值。
         var repeatCount = ReadNumber(RepeatCountBox);
         var repeatInterval = ReadNumber(RepeatIntervalBox);
+        var pollInterval = ReadNumber(PollIntervalBox);
 
         // 结束编辑态:合法值会提交到 Value,非法值回退显示
         FocusManager?.ClearFocus();
 
-        var url = ServerUrlBox.Text?.Trim() ?? "";
-        if (string.IsNullOrEmpty(url) || !(url.StartsWith("ws://") || url.StartsWith("wss://")))
+        var edgeMode = EdgeModeBox.IsChecked == true;
+        var rawUrl = ServerUrlBox.Text?.Trim() ?? "";
+
+        // 地址格式随模式而定:轮询用 http(s),长连接用 ws(s)。
+        // 切换开关时地址往往还是旧格式,这里按模式统一规范化并回填,
+        // 免得用户为了换个模式还要重填一遍地址。
+        if (string.IsNullOrEmpty(rawUrl)
+            || !(rawUrl.StartsWith("ws://", StringComparison.OrdinalIgnoreCase)
+                 || rawUrl.StartsWith("wss://", StringComparison.OrdinalIgnoreCase)
+                 || rawUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                 || rawUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
         {
             HintText.Foreground = new SolidColorBrush(Color.Parse("#FF3B30"));
-            HintText.Text = "服务器地址需以 ws:// 或 wss:// 开头";
+            HintText.Text = "地址需以 ws:// wss:// http:// 或 https:// 开头";
             return;
         }
 
-        // 服务器地址是"建立连接时"读取的:改了必须立刻重连,
-        // 否则旧连接会一直指向老地址,要等它自己断开(最长 30 秒退避)才换。
-        var urlChanged = !string.Equals(App.Settings.ServerUrl, url, StringComparison.Ordinal);
+        var url = edgeMode ? AppSettings.ToHttpBase(rawUrl) : AppSettings.ToWsUrl(rawUrl);
+        ServerUrlBox.Text = url; // 回填规范化结果,让用户看到实际使用的地址
+
+        // 地址与模式都是"建立连接时"读取的:任一变化都必须重建通道,
+        // 否则旧连接会一直指向旧地址 / 旧协议,要等它自己断开(最长 30 秒退避)才换。
+        var connectionChanged = edgeMode != App.Settings.EdgeMode
+                                || !string.Equals(App.Settings.ServerUrl, url, StringComparison.Ordinal);
 
         App.Settings.ServerUrl = url;
+        App.Settings.EdgeMode = edgeMode;
+        App.Settings.PollIntervalSeconds = (int)(pollInterval ?? 30m);
         App.Settings.ScreenMode = ScreenModeBox.SelectedIndex >= 0 ? ScreenModeBox.SelectedIndex : 0;
         App.Settings.BufferEnabled = BufferBox.IsChecked == true;
         App.Settings.AudioRepeatCount = (int)(repeatCount ?? 1m);
@@ -115,7 +134,7 @@ public partial class SettingsWindow : Window
         App.Settings.Save();
 
         // 其余配置(播放屏幕、下课缓冲、语音重复)都在使用处实时读取,无需额外处理
-        if (urlChanged) App.Server.Restart();
+        if (connectionChanged) App.Channel.Rebuild();
 
         // 开机自启动:写当前用户注册表 Run 项
         if (!AutoStart.SetEnabled(AutoStartBox.IsChecked == true))

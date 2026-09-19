@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace SClient.Models;
 
 /// <summary>服务器推送/同步的呼叫、通知对象(与服务器 calls 表字段对应)</summary>
@@ -26,4 +28,36 @@ public class CallItem
 
     /// <summary>播报文本:呼叫"张三同学,请到办公室";通知直接念正文</summary>
     public string SpeechText => IsNotice ? Content : $"{StudentName}同学,请到{Location}";
+
+    /// <summary>
+    ///     从服务端 JSON 解析一条呼叫。
+    ///     字段名是 snake_case、且部分字段可为 null,手写解析比配置序列化器更可控;
+    ///     WebSocket 与轮询两条通道共用这一份实现,避免两边解析规则漂移。
+    /// </summary>
+    public static CallItem? FromJson(JsonElement el)
+    {
+        try
+        {
+            return new CallItem
+            {
+                Id = el.TryGetProperty("id", out var id) ? id.ToString() : "",
+                Classid = el.TryGetProperty("classid", out var cid) ? cid.GetString() ?? "" : "",
+                TeacherId = el.TryGetProperty("teacher_id", out var tid) && tid.ValueKind != JsonValueKind.Null
+                    ? tid.GetString()
+                    : null,
+                Kind = el.TryGetProperty("kind", out var k) ? k.GetString() ?? "call" : "call",
+                StudentName = el.TryGetProperty("student_name", out var sn) ? sn.GetString() ?? "" : "",
+                Content = el.TryGetProperty("content", out var ct) ? ct.GetString() ?? "" : "",
+                Reason = el.TryGetProperty("reason", out var r) ? r.GetString() ?? "" : "",
+                Location = el.TryGetProperty("location", out var loc) ? loc.GetString() ?? "办公室" : "办公室",
+                TeacherName = el.TryGetProperty("teacher_name", out var tn) ? tn.GetString() ?? "" : "",
+                Status = el.TryGetProperty("status", out var st) ? st.GetString() ?? "queued" : "queued",
+                CreatedAt = el.TryGetProperty("created_at", out var ca) ? ca.ToString() : null,
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }

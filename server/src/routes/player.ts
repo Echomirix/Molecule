@@ -1,7 +1,7 @@
 import {Router} from 'express';
 import {HttpError} from '../middleware.js';
 import {ensureClassroom} from '../services/classrooms.js';
-import {finalizeExpiredPending, listCancelledSince, listQueued} from '../services/calls.js';
+import {finalizeExpiredPending, listCancelledSince, listQueued, markPlayed, markPlaying} from '../services/calls.js';
 import {takePendingCommands} from '../services/playerCommands.js';
 import {touchClassroom} from '../services/presence.js';
 
@@ -52,6 +52,38 @@ playerRouter.get('/sync', async (req, res, next) => {
             cancelled,
             commands,
         });
+    } catch (err) {
+        next(err);
+    }
+});
+
+/**
+ * POST /api/player/report — S 端上报播放状态(轮询模式)
+ * body: { classid, call_id, event: 'playing' | 'played' }
+ *
+ * WebSocket 模式下这两个事件走上行消息(见 ws.ts 的 handleSMessage),
+ * 轮询模式没有上行通道,因此补一个 HTTP 入口 —— 落到同一对服务函数上,
+ * 状态机语义完全一致(含 markPlayed 对 queued 的宽容处理)。
+ */
+playerRouter.post('/report', async (req, res, next) => {
+    try {
+        const classid = String(req.body?.classid ?? '');
+        const callId = String(req.body?.call_id ?? '');
+        const event = String(req.body?.event ?? '');
+
+        if (!UUID_RE.test(classid)) throw new HttpError(400, 'classid 必须是 UUID');
+        if (!callId) throw new HttpError(400, '缺少 call_id');
+        if (event !== 'playing' && event !== 'played') {
+            throw new HttpError(400, "event 必须是 'playing' 或 'played'");
+        }
+
+        // 上报本身也是 S 端"活着"的证据(与 sync 一样刷新在线时间)
+        await touchClassroom(classid);
+
+        if (event === 'playing') await markPlaying(callId, classid);
+        else await markPlayed(callId, classid);
+
+        res.json({ok: true});
     } catch (err) {
         next(err);
     }

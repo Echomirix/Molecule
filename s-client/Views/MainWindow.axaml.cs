@@ -65,7 +65,7 @@ public partial class MainWindow : Window
         App.Player.OnStatusText += OnStatusText;
         App.Player.OnBufferCountdown += OnBufferCountdown;
         App.Ipc.OnConnectionChanged += OnIpcConnectionChanged;
-        App.Server.OnConnectionChanged += OnServerConnectionChanged;
+        App.Channel.OnConnectionChanged += OnServerConnectionChanged;
 
         // 自动收回:巡检光标位置 + 5 秒空闲计时
         //  - 指针从面板上移开 → 立即收回
@@ -135,7 +135,7 @@ public partial class MainWindow : Window
         _positionReady = true;
         SetupTrayIcon();
         Win32.HideFromAltTab(this); // 从 Alt+Tab 隐藏(工具型浮窗)
-        _ = App.Server.StartAsync();
+        _ = App.Channel.StartAsync();
         _ = App.Ipc.StartAsync();
 
         // 首次启动(从未点过"保存")时自动弹出设置引导
@@ -400,7 +400,7 @@ public partial class MainWindow : Window
         Win32.SetTaskbarVisible(true); // 兜底恢复任务栏(全屏播报中退出时)
         App.Player?.Dispose();
         App.Ipc?.Dispose();
-        App.Server?.Stop();
+        App.Channel?.Stop();
         if (_trayIcon != null)
         {
             _trayIcon.IsVisible = false;

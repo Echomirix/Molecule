@@ -18,6 +18,19 @@
                            FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
             </StackPanel>
 
+            <!-- 边缘服务 -->
+            <StackPanel Spacing="6">
+                <CheckBox x:Name="EdgeModeBox" Content="使用边缘服务器(轮询模式)" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="轮询间隔" FontSize="13" VerticalAlignment="Center" Width="64" />
+                    <NumericUpDown x:Name="PollIntervalBox" Width="140"
+                                   Minimum="3" Maximum="300" Increment="1" FormatString="0" />
+                    <TextBlock Text="秒" FontSize="13" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap"
+                           Text="边缘 / Serverless 部署无法维持 WebSocket 长连接,勾选后改用 HTTP 轮询。呼叫到达与撤销生效的延迟最长等于该间隔,间隔越短请求越频繁。" />
+            </StackPanel>
+
             <!-- 播放屏幕 -->
             <StackPanel Spacing="6">
                 <TextBlock Text="播放屏幕" FontSize="14" FontWeight="SemiBold" />

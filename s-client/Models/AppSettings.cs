@@ -35,6 +35,51 @@ public class AppSettings
     [JsonIgnore]
     public double RepeatIntervalSafe => Math.Clamp(AudioRepeatIntervalSec, 0, 60);
 
+    /// <summary>
+    ///     是否使用边缘服务(轮询模式)。
+    ///     true:走 HTTP 轮询 —— 用于 Cloudflare Workers 等 Serverless 部署,
+    ///           那里是请求级执行环境,无法维持 WebSocket 长连接;
+    ///     false:走 WebSocket 长连接(常驻服务器),消息即时到达。
+    /// </summary>
+    public bool EdgeMode { get; set; }
+
+    /// <summary>
+    ///     轮询间隔(秒)。呼叫到达与撤销生效的延迟最长等于该值。
+    ///     默认 30 秒;过短会显著增加请求量,过长会让教师端觉得"没反应"。
+    /// </summary>
+    public int PollIntervalSeconds { get; set; } = 30;
+
+    /// <summary>钳制后的轮询间隔(3-300 秒)</summary>
+    [JsonIgnore]
+    public int PollIntervalSafe => Math.Clamp(PollIntervalSeconds, 3, 300);
+
+    /// <summary>
+    ///     边缘模式使用的 HTTP 基地址,由 <see cref="ServerUrl" /> 推导。
+    ///     这样在设置里切换开关时,不需要让用户把地址重填一遍。
+    /// </summary>
+    [JsonIgnore]
+    public string EdgeBaseUrl => ToHttpBase(ServerUrl);
+
+    /// <summary>WebSocket 地址 → 等价的 HTTP 基地址(https 对应 wss;去掉 WebSocket 专属的 /ws 路径)</summary>
+    public static string ToHttpBase(string url)
+    {
+        var u = (url ?? "").Trim();
+        if (u.StartsWith("wss://", StringComparison.OrdinalIgnoreCase)) u = "https://" + u[6..];
+        else if (u.StartsWith("ws://", StringComparison.OrdinalIgnoreCase)) u = "http://" + u[5..];
+        if (u.EndsWith("/ws", StringComparison.OrdinalIgnoreCase)) u = u[..^3];
+        return u.TrimEnd('/');
+    }
+
+    /// <summary>HTTP 基地址 → 等价的 WebSocket 地址(反向推导,切换开关时回填输入框)</summary>
+    public static string ToWsUrl(string url)
+    {
+        var u = (url ?? "").Trim();
+        if (u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) u = "wss://" + u[8..];
+        else if (u.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) u = "ws://" + u[7..];
+        if (!u.EndsWith("/ws", StringComparison.OrdinalIgnoreCase)) u = u.TrimEnd('/') + "/ws";
+        return u;
+    }
+
     /// <summary>是否已完成首次配置(在设置窗口点过一次“保存”后置为 true)</summary>
     public bool SetupCompleted { get; set; }
 

@@ -11,7 +11,7 @@ namespace SClient.Services;
 ///     - 接收 call.created(新呼叫)、call.cancel(撤销)、queue.sync(补播)
 ///     - 上报 call.playing / call.played
 /// </summary>
-public class ServerClient
+public class ServerClient : IPlayerChannel
 {
     private readonly AppSettings _settings;
     private CancellationTokenSource? _cts;
@@ -147,13 +147,13 @@ public class ServerClient
             {
                 case "call.created":
                 {
-                    var call = DeserializeCall(root.GetProperty("call"));
+                    var call = CallItem.FromJson(root.GetProperty("call"));
                     if (call != null) OnCallCreated?.Invoke(call);
                     break;
                 }
                 case "call.cancel":
                 {
-                    var call = DeserializeCall(root.GetProperty("call"));
+                    var call = CallItem.FromJson(root.GetProperty("call"));
                     if (call != null) OnCallCancel?.Invoke(call);
                     break;
                 }
@@ -169,7 +169,7 @@ public class ServerClient
                     if (root.TryGetProperty("calls", out var arr))
                         foreach (var el in arr.EnumerateArray())
                         {
-                            var c = DeserializeCall(el);
+                            var c = CallItem.FromJson(el);
                             if (c != null) list.Add(c);
                         }
 
@@ -181,33 +181,6 @@ public class ServerClient
         catch
         {
             /* 忽略无法解析的消息 */
-        }
-    }
-
-    private static CallItem? DeserializeCall(JsonElement el)
-    {
-        try
-        {
-            return new CallItem
-            {
-                Id = el.TryGetProperty("id", out var id) ? id.ToString() : "",
-                Classid = el.TryGetProperty("classid", out var cid) ? cid.GetString() ?? "" : "",
-                TeacherId = el.TryGetProperty("teacher_id", out var tid) && tid.ValueKind != JsonValueKind.Null
-                    ? tid.GetString()
-                    : null,
-                Kind = el.TryGetProperty("kind", out var k) ? k.GetString() ?? "call" : "call",
-                StudentName = el.TryGetProperty("student_name", out var sn) ? sn.GetString() ?? "" : "",
-                Content = el.TryGetProperty("content", out var ct) ? ct.GetString() ?? "" : "",
-                Reason = el.TryGetProperty("reason", out var r) ? r.GetString() ?? "" : "",
-                Location = el.TryGetProperty("location", out var loc) ? loc.GetString() ?? "办公室" : "办公室",
-                TeacherName = el.TryGetProperty("teacher_name", out var tn) ? tn.GetString() ?? "" : "",
-                Status = el.TryGetProperty("status", out var st) ? st.GetString() ?? "queued" : "queued",
-                CreatedAt = el.TryGetProperty("created_at", out var ca) ? ca.ToString() : null
-            };
-        }
-        catch
-        {
-            return null;
         }
     }
 

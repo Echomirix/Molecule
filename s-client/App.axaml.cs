@@ -10,7 +10,7 @@ namespace SClient;
 public class App : Application
 {
     public static AppSettings Settings { get; private set; } = null!;
-    public static ServerClient Server { get; private set; } = null!;
+    public static PlayerChannel Channel { get; private set; } = null!;
     public static ClassIslandIpc Ipc { get; private set; } = null!;
     public static TtsService Tts { get; private set; } = null!;
     public static PlayerStateMachine Player { get; private set; } = null!;
@@ -32,11 +32,13 @@ public class App : Application
                 Settings.Save();
             }
 
-            // 初始化服务
-            Server = new ServerClient(Settings);
+            // 初始化服务。
+            // 通道由设置决定:常驻服务器走 WebSocket,边缘 / Serverless 部署走 HTTP 轮询;
+            // 切换开关时由 PlayerChannel.Rebuild() 内部换实现,上层订阅关系不变。
+            Channel = new PlayerChannel(Settings);
             Ipc = new ClassIslandIpc();
             Tts = new TtsService();
-            Player = new PlayerStateMachine(Server, Ipc, Tts);
+            Player = new PlayerStateMachine(Channel, Ipc, Tts);
 
             desktop.MainWindow = new MainWindow();
         }

@@ -23,7 +23,7 @@ public class PlayerStateMachine
 
     private readonly Queue<CallItem> _queue = new();
 
-    private readonly ServerClient _server;
+    private readonly IPlayerChannel _server;
     private readonly TtsService _tts;
 
     private TimeState _ipcState = TimeState.None;
@@ -41,7 +41,7 @@ public class PlayerStateMachine
     /// <summary>老师是否已点击"确认下课"</summary>
     private bool _teacherConfirmed;
 
-    public PlayerStateMachine(ServerClient server, ClassIslandIpc ipc, TtsService tts)
+    public PlayerStateMachine(IPlayerChannel server, ClassIslandIpc ipc, TtsService tts)
     {
         _server = server;
         _ipc = ipc;
@@ -77,6 +77,10 @@ public class PlayerStateMachine
 
     private void OnCallCreated(CallItem call)
     {
+        // 轮询模式下队列走全量对账,同一条可能被重复送来;
+        // 正在播报或已在队列里的直接忽略,否则会重复播报。
+        if (_playing?.Id == call.Id || _queue.Any((c) => c.Id == call.Id)) return;
+
         _queue.Enqueue(call);
         OnCallQueued?.Invoke(call);
         OnQueueCountChanged?.Invoke(_queue.Count);
@@ -101,8 +105,18 @@ public class PlayerStateMachine
 
     private void OnQueueSync(List<CallItem> calls)
     {
+        // 全量对账,两个过滤条件缺一不可:
+        //  - 正在播报的那条不能回到队列:服务端可能尚未收到 playing 上报,仍把它按 queued 返回,
+        //    重新入队会让同一条播两遍(轮询模式下每轮都会对账,这个竞态必然出现);
+        //  - 同一批里重复的 id 只保留一条。
         _queue.Clear();
-        foreach (var c in calls) _queue.Enqueue(c);
+        foreach (var c in calls)
+        {
+            if (_playing?.Id == c.Id) continue;
+            if (_queue.Any((q) => q.Id == c.Id)) continue;
+            _queue.Enqueue(c);
+        }
+
         OnQueueCountChanged?.Invoke(_queue.Count);
         // 补播:课间/放学阶段若循环未在跑,立即拉起
         TryStartPlayLoop();

@@ -1,0 +1,26 @@
+{
+  "name": "molecule",
+  "version": "0.1.0",
+  "private": true,
+  "description": "教室呼叫系统:C 端教师 PWA + 电教后台 + S 端 Windows 播放器 + 中心服务(Node 常驻 / Cloudflare Workers)",
+  "comment": "本文件只提供统一命令入口,不是 npm workspace —— 依赖仍由 client/ 与 server/ 各自的 package.json 管理。因此首次克隆后需要在两个子目录分别 npm install。",
+  "scripts": {
+    "install:all": "npm --prefix client install && npm --prefix server install",
+    "build": "npm run build:client && npm run build:server",
+    "build:client": "npm --prefix client run build",
+    "build:server": "npm --prefix server run build",
+    "build:s-client": "dotnet publish s-client/SClient.csproj -c Release -r win-x64 --self-contained true -o publish/s-client",
+    "test": "npm --prefix server test",
+    "verify": "npm run build:server && npm run verify:d1 && npm run verify:bundle",
+    "verify:d1": "node server/scripts/verify-d1.mjs",
+    "verify:bundle": "node server/scripts/check-worker-bundle.mjs",
+    "verify:sql": "node server/scripts/verify-sql.mjs",
+    "dev": "node server/scripts/dev.mjs",
+    "start": "npm --prefix server start",
+    "deploy:worker": "npm --prefix server run deploy:worker",
+    "migrate:d1": "npm --prefix server run migrate:d1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

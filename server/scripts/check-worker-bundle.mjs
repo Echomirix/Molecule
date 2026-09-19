@@ -12,7 +12,11 @@
  *   node scripts/check-worker-bundle.mjs
  */
 import {existsSync, readFileSync} from 'node:fs';
-import {dirname, resolve} from 'node:path';
+import {dirname, relative, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+// 以脚本自身位置定位,而不是 process.cwd() —— 这样从仓库根目录执行也能工作
+const serverRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Node 内置模块与已知的 Node 专有包 */
 const NODE_ONLY = /^(node:|ws$|pg$|express$|dotenv$|bcryptjs$)/;
@@ -26,7 +30,7 @@ function visit(file) {
     if (!existsSync(file)) return;
 
     const src = readFileSync(file, 'utf8');
-    const short = file.replace(process.cwd() + '\\', '').replace(process.cwd() + '/', '');
+    const short = relative(serverRoot, file); // 相对 server/ 显示,便于定位
 
     // 同时匹配 `import x from '...'` 与副作用导入 `import '...'`
     const specs = [
@@ -43,9 +47,9 @@ function visit(file) {
     }
 }
 
-const entry = resolve('dist/worker.js');
+const entry = resolve(serverRoot, 'dist', 'worker.js');
 if (!existsSync(entry)) {
-    console.error('未找到 dist/worker.js,请先运行 npm run build');
+    console.error('未找到 dist/worker.js,请先运行 npm run build(或根目录的 npm run build:server)');
     process.exit(1);
 }
 

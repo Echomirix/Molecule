@@ -36,8 +36,25 @@ migrations_dir = "migrations"
 [triggers]
 crons = ["* * * * *"]
 
+# 运行时配置分两层,别把密钥写进这个文件(它是要提交到仓库的):
+#
+#   [vars]  非敏感配置,明文提交,上面这些东西
+#   secret  敏感值,存在 Cloudflare 侧,不进仓库也进不了构建日志
+#           - 线上:`npx wrangler secret put ADMIN_TOKEN_SECRET`
+#           - 本地:`wrangler dev` 会读 server/.dev.vars(见 .dev.vars.example,已 gitignore)
+#           - CI:由 .github/workflows/deploy-worker.yml 从 GitHub Secrets 自动同步
 [vars]
+# 声明边缘形态:不启用 WebSocket,定时任务改由 Cron Triggers 承担
 RUNTIME = "serverless"
+# 初始管理员用户名(非敏感);密码走 secret
 ADMIN_INIT_USER = "admin"
-# 敏感值不写在此处,用 `npx wrangler secret put <NAME>`:
-#   ADMIN_TOKEN_SECRET、ADMIN_INIT_PASS
+
+# ============ 必须配置的 secret ============
+# ADMIN_TOKEN_SECRET  admin_token 的 HMAC 签名密钥
+#                     不设置时 middleware 会退回内置开发默认值 —— 任何人都能伪造管理员令牌
+#                     生成:node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+# ADMIN_INIT_PASS     初始管理员密码(首次登录强制改密)
+#
+# 设置方式(任选其一):
+#   npx wrangler secret put ADMIN_TOKEN_SECRET
+#   GitHub Secrets 中配置同名项,由 deploy-worker 工作流自动同步

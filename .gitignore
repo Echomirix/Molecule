@@ -28,6 +28,11 @@ server/obj/
 !.env.example
 *.local
 
+# Cloudflare 本地开发密钥(wrangler dev 读取 .dev.vars)
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+
 # 系统与编辑器
 .DS_Store
 Thumbs.db
@@ -41,6 +46,10 @@ Thumbs.db
 *.jpg
 *.jpeg
 !s-client/Assets/*.png
+# client/public 下的图标与引导图是前端源码的一部分(已入库),
+# 若不加这两行,以后新增的图片会被静默忽略,表现为"本地有、CI 构建后 404"
+!client/public/*.png
+!client/public/*.jpg
 
 # 日志
 logs/

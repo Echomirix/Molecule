@@ -1,0 +1,98 @@
+name: deploy-worker
+
+# 把服务部署到 Cloudflare Workers(边缘模式)。
+#
+# 与 build.yml 的区别:build.yml 只构建并产出可分发的包;本工作流会真正部署,
+# 因此是"手动触发 + 打标签"两种入口,不随每次 push 跑。
+#
+# 部署前需要在仓库 Settings → Secrets and variables → Actions 配置:
+#   CLOUDFLARE_API_TOKEN   Workers Scripts:Edit + D1:Edit 权限
+#   CLOUDFLARE_ACCOUNT_ID  Cloudflare 控制台右侧的 Account ID
+# 并且已经把 server/wrangler.toml 里的 database_id 换成真实值(它不是密钥,可以提交)。
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: 部署到 Cloudflare Workers
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      # 用 24 而非 22:verify-d1 依赖 node:sqlite(Node 22.5+ 才有,且需要实验开关)
+      - name: 准备 Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
+
+      # Worker 通过 ASSETS 绑定直接托管前端,所以必须先构建 client(产物落在 server/public)
+      - name: 构建 client
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+
+      - name: 构建 server 并运行测试
+        working-directory: server
+        run: |
+          npm ci
+          npm test
+
+      # 部署前的两道体检:SQLite 侧行为、Worker 打包是否混入 Node 专有依赖
+      - name: 校验 D1 迁移与共用 SQL 约定
+        working-directory: server
+        run: node scripts/verify-d1.mjs
+
+      - name: 校验 Worker 打包依赖
+        working-directory: server
+        run: node scripts/check-worker-bundle.mjs
+
+      # 幂等:已应用过的迁移会跳过。首次部署会在这里建表。
+      - name: 应用 D1 迁移
+        working-directory: server
+        run: npx --yes wrangler d1 migrations apply class-call --remote
+
+      - name: 部署
+        working-directory: server
+        run: npx --yes wrangler deploy
+
+      # 运行时密钥同步到 Cloudflare:值从 GitHub Secrets 读,经 stdin 交给 wrangler,
+      # 因此不会出现在命令行参数、构建日志或仓库文件里。
+      # 放在 deploy 之后是必须的 —— Worker 不存在时 secret put 会失败。
+      - name: 同步运行时密钥到 Cloudflare
+        working-directory: server
+        env:
+          ADMIN_TOKEN_SECRET: ${{ secrets.ADMIN_TOKEN_SECRET }}
+          ADMIN_INIT_PASS: ${{ secrets.ADMIN_INIT_PASS }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ADMIN_TOKEN_SECRET:-}" ]; then
+            echo "::warning::未配置 GitHub Secret ADMIN_TOKEN_SECRET,线上将使用开发默认签名密钥,管理员令牌可被伪造"
+          else
+            printf '%s' "$ADMIN_TOKEN_SECRET" | npx --yes wrangler secret put ADMIN_TOKEN_SECRET
+            echo "ADMIN_TOKEN_SECRET 已同步" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -z "${ADMIN_INIT_PASS:-}" ]; then
+            echo "::notice::未配置 ADMIN_INIT_PASS,仅在首次初始化管理员时才会用到"
+          else
+            printf '%s' "$ADMIN_INIT_PASS" | npx --yes wrangler secret put ADMIN_INIT_PASS
+            echo "ADMIN_INIT_PASS 已同步" >> "$GITHUB_STEP_SUMMARY"
+          fi

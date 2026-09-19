@@ -30,7 +30,7 @@ jobs:
       - name: 准备 Node 22
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
           cache-dependency-path: |
             client/package-lock.json
@@ -43,12 +43,23 @@ jobs:
           npm ci
           npm run build
 
-      # npm test = npm run build(tsc)+ crypto/middleware/utils 单元测试(不依赖数据库)
+      # npm test = npm run build(tsc)+ crypto/middleware/utils/broadcast 单元测试(不依赖数据库)
       - name: 构建 server 并运行单元测试
         working-directory: server
         run: |
           npm ci
           npm test
+
+      # 下面两步是边缘化的验收线,都不依赖数据库与 Cloudflare 环境,因此能进 CI:
+      #   1) D1 就是 SQLite,用 node:sqlite 跑一遍迁移与共用 SQL 约定
+      #   2) Worker 的 import 图里一旦混入 ws/pg 等 Node 包,部署必然失败
+      - name: 校验 D1 迁移与共用 SQL 约定
+        working-directory: server
+        run: node scripts/verify-d1.mjs
+
+      - name: 校验 Worker 打包依赖
+        working-directory: server
+        run: node scripts/check-worker-bundle.mjs
 
       - name: 精简为生产依赖
         working-directory: server
@@ -62,6 +73,7 @@ jobs:
           cp -r server/dist publish/server/dist
           cp -r server/public publish/server/public
           cp -r server/node_modules publish/server/node_modules
+          cp -r server/migrations publish/server/migrations
           cp server/src/schema.sql publish/server/src/schema.sql
           cp server/package.json server/package-lock.json publish/server/
           cp server/.env.example publish/server/.env.example
@@ -69,11 +81,18 @@ jobs:
           教室呼叫系统 —— 服务器端
 
           目录内容:
-            dist/            Node 服务(已编译,入口 index.js)
+            dist/            Node 服务(已编译,入口 index.js;另有 worker.js 供边缘模式)
             public/          C 端 PWA 与电教后台前端(vite 构建产物)
-            src/schema.sql   数据库表结构
+            src/schema.sql   数据库表结构(PostgreSQL)
+            migrations/      D1 建表脚本(SQLite,边缘模式用)
             node_modules/    生产依赖
             .env.example     环境变量样例
+
+          可选:部署到 Cloudflare Workers(边缘模式,不需要自己维护服务器)
+            Worker 与静态前端同域,前端无需改动;S 端改走 /api/player/sync 轮询。
+            步骤见仓库根目录 server/wrangler.toml 顶部的注释(建 D1 → 应用迁移 →
+            设置 ADMIN_TOKEN_SECRET → wrangler deploy),也可直接用
+            .github/workflows/deploy-worker.yml 自动部署。
 
           部署步骤:
             1. 安装 PostgreSQL 16(数据库与表会在首次启动时自动创建;

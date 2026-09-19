@@ -1,0 +1,17 @@
+# Cloudflare Workers 本地开发用的环境变量(wrangler dev 会读取本文件)。
+#
+# 用法:复制为 server/.dev.vars 并填入真实值 —— 该文件已被 .gitignore 忽略,不会提交。
+#
+# 与线上配置的对应关系:
+#   wrangler.toml 的 [vars]     → 非敏感配置,明文提交,本地也会读到
+#   wrangler secret put <NAME>  → 线上敏感值,不进仓库
+#   .dev.vars(本文件)          → 本地覆盖,仅自己可见
+#
+# 因此这里只需要写"想在本地覆盖"的项。RUNTIME 之类的由 wrangler.toml 提供。
+
+# admin_token 的 HMAC 签名密钥。本地随便填,别用线上真值。
+ADMIN_TOKEN_SECRET=dev-only-not-a-real-secret
+
+# 初始管理员(仅首次初始化时用到)
+ADMIN_INIT_USER=admin
+ADMIN_INIT_PASS=dev-only-password

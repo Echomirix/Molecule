@@ -9,11 +9,25 @@
  *   node scripts/verify-d1.mjs
  */
 import {readFileSync} from 'node:fs';
-import {join} from 'node:path';
-import {DatabaseSync} from 'node:sqlite';
+import {dirname, join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+// 以脚本自身位置定位文件,而不是 process.cwd() —— 否则从仓库根目录执行
+// (npm run verify)就会找不到 migrations/。
+const serverRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+// node:sqlite 在 Node 22.5 起提供(需 --experimental-sqlite),Node 24 起稳定。
+// 用动态 import 是为了在旧版本上给出清晰提示,而不是抛一个 "Cannot find module"。
+let DatabaseSync;
+try {
+    ({DatabaseSync} = await import('node:sqlite'));
+} catch {
+    console.error('本脚本需要 Node 24+(推荐),或 Node 22.5+ 并附加 --experimental-sqlite');
+    process.exit(1);
+}
 
 const db = new DatabaseSync(':memory:');
-db.exec(readFileSync(join(process.cwd(), 'migrations', '0001_init.sql'), 'utf8'));
+db.exec(readFileSync(join(serverRoot, 'migrations', '0001_init.sql'), 'utf8'));
 
 let passed = 0;
 const failures = [];

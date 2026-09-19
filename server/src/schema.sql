@@ -293,6 +293,27 @@ CREATE TABLE IF NOT EXISTS audit_logs
 )
     );
 
+-- ============ S 端在线与指令(轮询通道) ============
+
+-- S 端最后活跃时间:WebSocket 心跳与轮询拉取都会刷新它。
+-- 在线判定由此替代原先进程内存里的连接注册表(wsHub.isSOnline)——
+-- 轮询模式下没有连接,"最近一次拉取"是 S 端存在与否的唯一依据;
+-- 换成持久化时间戳后两种模式共用一套判定,也不再受单进程内存限制。
+ALTER TABLE classrooms
+    ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
+
+-- 面向 S 端的指令队列(dismiss=确认下课 / on_class=确认上课)。
+-- 原实现只有"写接口 → WebSocket 推送"一步;轮询模式没有推送通道,
+-- 必须落库由 S 端拉取,拉取时标记 delivered_at 作为回执。
+CREATE TABLE IF NOT EXISTS player_commands
+(
+    id bigserial PRIMARY KEY,
+    classid uuid NOT NULL REFERENCES classrooms(classid) ON DELETE CASCADE,
+    action text NOT NULL CHECK (action IN ('dismiss', 'on_class')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    delivered_at timestamptz
+);
+
 -- ============ 索引 ============
 
 CREATE INDEX IF NOT EXISTS idx_calls_classid_status ON calls(classid, status);
@@ -303,3 +324,5 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_bind_codes_token ON bind_codes(token);
 CREATE INDEX IF NOT EXISTS idx_teacher_classroom_classroom ON teacher_classroom(classroom_id);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);
 CREATE INDEX IF NOT EXISTS idx_students_classid ON students(classid);
+CREATE INDEX IF NOT EXISTS idx_classrooms_last_seen ON classrooms(last_seen_at);
+CREATE INDEX IF NOT EXISTS idx_player_commands_classid ON player_commands(classid, delivered_at);

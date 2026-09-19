@@ -1,6 +1,6 @@
 import {pool} from '../db.js';
 import {newUuid} from '../crypto.js';
-import {isSOnline} from './wsHub.js';
+import {isOnline, listOnlineClassids} from './presence.js';
 
 export interface ClassroomStatus {
     classid: string;
@@ -39,14 +39,18 @@ export async function getClassroomStatus(classid: string): Promise<ClassroomStat
                                      FROM classrooms
                                      WHERE classid = $1`, [classid]);
     if (rows.length === 0) throw new Error('教室不存在');
-    return {classid: rows[0].classid, name: rows[0].name, online: isSOnline(classid)};
+    return {classid: rows[0].classid, name: rows[0].name, online: await isOnline(classid)};
 }
 
 export async function listClassrooms(): Promise<ClassroomStatus[]> {
-    const {rows} = await pool.query(`SELECT classid, name
-                                     FROM classrooms
-                                     ORDER BY created_at ASC`);
-    return rows.map((r) => ({classid: r.classid, name: r.name, online: isSOnline(r.classid)}));
+    // 在线集合一次查完,避免逐条 isOnline 造成 N+1(教室数量多时差异明显)
+    const [{rows}, online] = await Promise.all([
+        pool.query(`SELECT classid, name
+                    FROM classrooms
+                    ORDER BY created_at ASC`),
+        listOnlineClassids(),
+    ]);
+    return rows.map((r) => ({classid: r.classid, name: r.name, online: online.has(String(r.classid))}));
 }
 
 export async function renameClassroom(classid: string, name: string): Promise<void> {

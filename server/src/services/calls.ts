@@ -1,6 +1,6 @@
 import {pool} from '../db.js';
 import {HttpError} from '../middleware.js';
-import {PENDING_GRACE_MS} from '../config.js';
+import {config, PENDING_GRACE_MS} from '../config.js';
 import type {CallKind, CallRow, CallStatus} from '../types.js';
 import {broadcastCallCancel, broadcastCallCreated, broadcastQueueUpdated} from './wsHub.js';
 
@@ -47,11 +47,75 @@ export async function createCall(params: {
     const call = rowToCall(rows[0]);
 
     // 8 秒后仍为 pending 则转 queued 并推送(方案 §8.2 反悔期)
-    setTimeout(() => {
-        finalizePending(call.id).catch((err) => console.error('[calls] pending 转 queued 失败:', err));
-    }, PENDING_GRACE_MS);
+    schedulePendingFinalize(call.id, 'pending 转 queued');
 
     return call;
+}
+
+/**
+ * 安排"反悔期到期"处理。
+ *
+ * - server:用 setTimeout 精确触发,推送最及时;
+ * - serverless:边缘平台没有长驻进程,定时器不可用 —— 交由 finalizeExpiredPending
+ *   在读取时懒计算(见 /api/player/sync)。两条路径都以 status='pending' 为条件,
+ *   同时生效也不会重复处理。
+ */
+function schedulePendingFinalize(callId: string, label: string): void {
+    if (config.runtime !== 'server') return;
+    setTimeout(() => {
+        finalizePending(callId).catch((err) => console.error(`[calls] ${label}失败:`, err));
+    }, PENDING_GRACE_MS);
+}
+
+/**
+ * 反悔期懒计算:把已过期的 pending 批量转 queued 并推送。
+ *
+ * serverless 下这是唯一的转队路径(没有 setTimeout);server 下可作为定时器的兜底。
+ * 传入 classid 时只处理该教室,供 S 端轮询时顺手推进自己的队列。
+ */
+export async function finalizeExpiredPending(classid?: string): Promise<CallRow[]> {
+    const params: unknown[] = [];
+    const scope = classid ? ` AND classid = $1` : '';
+    if (classid) params.push(classid);
+
+    const {rows} = await pool.query(
+        `UPDATE calls
+         SET status = 'queued',
+             pushed_at = now()
+         WHERE status = 'pending'
+           AND pending_expire_at IS NOT NULL
+           AND pending_expire_at <= now()${scope} RETURNING *`,
+        params,
+    );
+    const calls = rows.map(rowToCall);
+    for (const call of calls) {
+        broadcastCallCreated(call);
+        broadcastQueueUpdated(call.classid);
+    }
+
+    return calls;
+}
+
+/**
+ * S 端轮询:since 之后被撤销的呼叫 id。
+ *
+ * 用途是让"正在播报的那条"在撤销后停下 —— WebSocket 模式下靠 call.cancel 推送,
+ * 轮询模式下这是唯一的发现途径。since 为空(首次同步)时只回看最近 5 分钟,
+ * 避免把陈年历史一次拉出来。
+ */
+export async function listCancelledSince(classid: string, since: Date | null): Promise<string[]> {
+    const {rows} = await pool.query(
+        `SELECT id
+         FROM calls
+         WHERE classid = $1
+           AND status = 'cancelled'
+           AND cancelled_at IS NOT NULL
+           AND cancelled_at > COALESCE($2, now() - interval '5 minutes')
+         ORDER BY cancelled_at DESC
+         LIMIT 50`,
+        [classid, since],
+    );
+    return rows.map((r) => String(r.id));
 }
 
 /** 8 秒反悔期到期:若仍 pending,转 queued,推送 S 端与 C 端 */
@@ -72,6 +136,10 @@ export async function finalizePending(callId: string): Promise<void> {
 
 /** 服务器重启恢复:扫描 pending 到期未处理的记录,批量转 queued;未到期的重设定时器 */
 export async function recoverPending(): Promise<void> {
+    // 边缘环境没有"进程启动"这一事件,也不存在定时器;
+    // 已到期的 pending 由 finalizeExpiredPending 在读取时懒计算,无需启动恢复。
+    if (config.runtime !== 'server') return;
+
     // 已到期 -> 转 queued 并推送
     const {rows: expired} = await pool.query(
         `UPDATE calls
@@ -164,9 +232,7 @@ export async function requeueCall(callId: string): Promise<CallRow> {
     );
     const call = rowToCall(rows[0]);
 
-    setTimeout(() => {
-        finalizePending(call.id).catch((err) => console.error('[calls] 重复播报转队列失败:', err));
-    }, PENDING_GRACE_MS);
+    schedulePendingFinalize(call.id, '重复播报转队列');
 
     broadcastQueueUpdated(call.classid);
     return call;

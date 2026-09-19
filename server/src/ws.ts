@@ -4,6 +4,7 @@ import {pool} from './db.js';
 import {registerC, registerS, unregisterC, unregisterS,} from './services/wsHub.js';
 import {listQueued, markPlayed, markPlaying, resetPlayingOnConnect,} from './services/calls.js';
 import {ensureClassroom} from './services/classrooms.js';
+import {touchClassroom} from './services/presence.js';
 
 /**
  * WebSocket 中转:
@@ -98,6 +99,7 @@ function handleCUpgrade(req: IncomingMessage, socket: any, head: Buffer, token: 
 function handleSConnection(ws: WebSocket, classid: string): void {
     registerS(classid, ws);
     void (async () => {
+        await touchClassroom(classid); // 建连即刷新在线时间(在线判定见 services/presence.ts)
         // 上线:重置该教室 playing -> queued,并推送当前 queued 列表补播
         await resetPlayingOnConnect(classid);
         const queued = await listQueued(classid);
@@ -128,7 +130,10 @@ async function handleSMessage(ws: WebSocket, classid: string, data: any): Promis
             await markPlayed(String(msg.call_id), classid);
             break;
         case 'player.status':
-            // 心跳/状态上报,暂仅日志
+            // S 端 30 秒心跳:刷新在线时间。
+            // 在线判定已从内存连接注册表改为 classrooms.last_seen_at,
+            // 因此这里必须落库 —— 否则只有轮询模式能体现在线,WS 模式反而判为离线。
+            await touchClassroom(classid);
             break;
         default:
             break;
@@ -153,8 +158,8 @@ function handleCConnection(ws: WebSocket, teacherId: string): void {
  * 心跳:每 30 秒对所有连接发一次协议层 Ping,并断开上一轮没回 Pong 的连接。
  *
  * 半开连接(TCP 已断但进程收不到 close,常见于 NAT 超时、代理/防火墙静默丢包、
- * 网线被拔)只能靠这个发现 —— 否则连接会一直留在 wsHub 注册表里,推送发不出去,
- * 教室还会被 isSOnline 误判为"在线";S 端也就拿不到补播。
+ * 网线被拔)只能靠这个发现 —— 否则连接会一直留在 wsHub 注册表里,推送发不出去;
+ * 同时 S 端的 last_seen_at 也不再刷新,在线判定(services/presence.ts)会把它判为离线。
  *
  * 必须在 attachWebSocket 返回后、连接建立前启动(connect 监听已在 attachWebSocket 里挂好)。
  */

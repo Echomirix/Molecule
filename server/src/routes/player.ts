@@ -1,0 +1,58 @@
+import {Router} from 'express';
+import {HttpError} from '../middleware.js';
+import {ensureClassroom} from '../services/classrooms.js';
+import {finalizeExpiredPending, listCancelledSince, listQueued} from '../services/calls.js';
+import {takePendingCommands} from '../services/playerCommands.js';
+import {touchClassroom} from '../services/presence.js';
+
+export const playerRouter = Router();
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * GET /api/player/sync?classid=&since=
+ *
+ * S 端在"边缘 / 轮询模式"下的唯一拉取入口:把原 WebSocket 的四种下行
+ * (call.created / call.cancel / queue.sync / player.command)合并为一次请求。
+ *
+ *   queue     当前待播列表(全量对账,替代 queue.sync 与 call.created)
+ *   cancelled since 之后被撤销的 id(让正在播报的那条尽快停下)
+ *   commands  未投递的远程指令(确认上课 / 下课),取出即标记已投递
+ *
+ * 鉴权与 WebSocket 一致:以 classid 识别教室(不校验教师 token),与 /ws?classid= 同一信任模型。
+ * 每次调用都会刷新 last_seen_at —— 这就是轮询模式下"在线"的判定依据。
+ */
+playerRouter.get('/sync', async (req, res, next) => {
+    try {
+        const classid = String(req.query.classid ?? '');
+        if (!UUID_RE.test(classid)) throw new HttpError(400, 'classid 必须是 UUID');
+
+        const sinceRaw = String(req.query.since ?? '');
+        let since: Date | null = null;
+        if (sinceRaw) {
+            since = new Date(sinceRaw);
+            if (Number.isNaN(since.getTime())) throw new HttpError(400, 'since 不是合法时间');
+        }
+
+        await ensureClassroom(classid);
+
+        // 反悔期懒计算:边缘环境没有定时器,过期的 pending 在这里推进为 queued
+        await finalizeExpiredPending(classid);
+
+        const [queue, cancelled, commands] = await Promise.all([
+            listQueued(classid),
+            listCancelledSince(classid, since),
+            takePendingCommands(classid),
+        ]);
+        await touchClassroom(classid);
+
+        res.json({
+            server_time: new Date().toISOString(),
+            queue,
+            cancelled,
+            commands,
+        });
+    } catch (err) {
+        next(err);
+    }
+});

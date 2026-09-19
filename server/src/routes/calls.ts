@@ -1,7 +1,7 @@
 import {Router} from 'express';
 import {HttpError, requireClassroomAccess, requireTeacher} from '../middleware.js';
 import {cancelCall, createCall, getCall, listCalls, listQueue, requeueCall} from '../services/calls.js';
-import {isSOnline} from '../services/wsHub.js';
+import {isOnline} from '../services/presence.js';
 import type {CallKind} from '../types.js';
 
 export const callsRouter = Router();
@@ -35,7 +35,7 @@ callsRouter.post('/', async (req, res, next) => {
             reason: isNotice ? '' : (reason ? String(reason).trim() : ''),
             location: isNotice ? '' : (location ? String(location).trim() : '办公室'),
         });
-        res.status(201).json({call, classroom_online: isSOnline(classid)});
+        res.status(201).json({call, classroom_online: await isOnline(classid)});
     } catch (err) {
         next(err);
     }
@@ -57,7 +57,7 @@ callsRouter.post('/:id/requeue', async (req, res, next) => {
         const existing = await getCall(req.params.id);
         await requireClassroomAccess(req, existing.classid);
         const call = await requeueCall(req.params.id);
-        res.json({call, classroom_online: isSOnline(existing.classid)});
+        res.json({call, classroom_online: await isOnline(existing.classid)});
     } catch (err) {
         next(err);
     }

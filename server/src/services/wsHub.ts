@@ -34,10 +34,9 @@ export function unregisterC(teacherId: string, ws: WebSocket): void {
     }
 }
 
-export function isSOnline(classid: string): boolean {
-    const set = sClients.get(classid);
-    return !!set && set.size > 0;
-}
+// 在线判定已迁至 services/presence.ts(基于 classrooms.last_seen_at 的持久化判定):
+// 轮询模式下 S 端没有长连接,内存注册表无法体现其存在;Serverless 环境更没有进程内存可用。
+// 下面的 sClients 仍用于 WebSocket 推送,但不再作为"是否在线"的依据。
 
 function send(ws: WebSocket, msg: unknown): void {
     if (ws.readyState === ws.OPEN) {

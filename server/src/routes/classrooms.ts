@@ -1,7 +1,9 @@
 import {Router} from 'express';
 import {HttpError, requireClassroomAccess, requireTeacher} from '../middleware.js';
 import {getClassroomStatus, registerClassroom} from '../services/classrooms.js';
-import {broadcastPlayerCommand, isSOnline} from '../services/wsHub.js';
+import {broadcastPlayerCommand} from '../services/wsHub.js';
+import {isOnline} from '../services/presence.js';
+import {enqueuePlayerCommand} from '../services/playerCommands.js';
 
 export const classroomsRouter = Router();
 
@@ -43,8 +45,12 @@ classroomsRouter.post('/:id/confirm', requireTeacher, async (req, res, next) => 
         const classid = req.params.id;
         await requireClassroomAccess(req, classid);
 
-        const online = isSOnline(classid);
+        // 双通道:先落库(轮询模式唯一的发现途径),再 WebSocket 推送(常驻模式下即时到达)。
+        // 两条通道都只是"让 S 端执行动作",重复执行是幂等的,不会重复播报。
+        await enqueuePlayerCommand(classid, action);
         broadcastPlayerCommand(classid, action);
+
+        const online = await isOnline(classid);
         res.json({ok: true, classid, action, classroom_online: online});
     } catch (err) {
         next(err);

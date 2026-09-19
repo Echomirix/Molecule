@@ -12,8 +12,8 @@ import {createApp} from './app.js';
 import {attachWebSocket, startHeartbeat} from './ws.js';
 import {cleanupHistory, recoverPending, recoverPlayingTimeout} from './services/calls.js';
 import {cleanupPlayerCommands} from './services/playerCommands.js';
-import {hashPassword} from './crypto.js';
 import {ensureSchema} from './schema.js';
+import {ensureInitialAdmin} from './bootstrap.js';
 import {setBroadcaster} from './broadcast.js';
 import {wsBroadcaster} from './services/wsHub.js';
 
@@ -62,20 +62,6 @@ const server = serve({
 // 边缘平台是请求级执行环境,无法持有长连接:RUNTIME=serverless 时不启用 WebSocket,
 // S 端改走 GET /api/player/sync 轮询。两种模式共用同一套 REST 接口、状态机与数据访问代码。
 const wss = config.runtime === 'server' ? attachWebSocket(server) : null;
-
-async function ensureInitialAdmin(): Promise<void> {
-    const {rows} = await pool.query(`SELECT CAST(count(*) AS INTEGER) AS c
-                                     FROM admins`);
-    if (rows[0].c === 0) {
-        const hash = await hashPassword(config.adminInitPass);
-        await pool.query(
-            `INSERT INTO admins (username, password_hash, must_change_password)
-             VALUES ($1, $2, true)`,
-            [config.adminInitUser, hash],
-        );
-        console.log(`[init] 已创建初始管理员: ${config.adminInitUser}(首次登录需改密)`);
-    }
-}
 
 async function start(): Promise<void> {
     // 数据库不存在时自动创建(需要账号有 CREATEDB 权限);

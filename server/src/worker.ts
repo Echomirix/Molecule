@@ -2,6 +2,7 @@ import {setDbDriver} from './db.js';
 import {D1Driver} from './db/d1.js';
 import type {D1Database} from './db/d1.js';
 import {createApp} from './app.js';
+import {ensureInitialAdmin} from './bootstrap.js';
 import {cleanupHistory, recoverPlayingTimeout} from './services/calls.js';
 import {cleanupPlayerCommands} from './services/playerCommands.js';
 
@@ -40,11 +41,36 @@ const app = createApp({
     },
 });
 
+/**
+ * 初始管理员是否已确保创建。
+ *
+ * Workers 没有"进程启动"这一刻,只能在首个请求时补上初始管理员 —— 否则会出现
+ * 表结构就绪但 admins 表为空、谁都无法登录的情况。用 isolate 级标志避免每次请求
+ * 都查一遍;冷启动重跑也无害(ensureInitialAdmin 内部有 count 检查)。
+ * 失败时把标志置回 false,让下一次请求重试 —— 例如迁移尚未应用时。
+ */
+let adminInitialized = false;
+
 export default {
     async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
         // D1 驱动按请求注入:绑定是请求级的,而注入本身只是一次赋值。
         // 不注入 Broadcaster —— 边缘模式没有长连接,门面会自动空转,由轮询投递。
         setDbDriver(new D1Driver(env.DB));
+
+        if (!adminInitialized) {
+            adminInitialized = true;
+            try {
+                await ensureInitialAdmin();
+            } catch (err) {
+                adminInitialized = false;
+                console.error(
+                    '[init] 创建初始管理员失败。若提示表不存在,'
+                    + '请先执行:`npx wrangler d1 migrations apply molecule --remote`',
+                    err,
+                );
+            }
+        }
+
         // Hono 的 fetch 签名对 Bindings 有额外泛型约束,这里按运行时实际情况传入
         return app.fetch(request, env as never, ctx as never);
     },

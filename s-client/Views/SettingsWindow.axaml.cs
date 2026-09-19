@@ -25,6 +25,10 @@ public partial class SettingsWindow : Window
         PollOnlyBreakingBox.IsChecked = App.Settings.PollOnlyWhenBreaking;
         IdlePollBox.Value = App.Settings.IdlePollIntervalSafe;
         ConfigPathText.Text = AppSettings.CurrentFilePath;
+
+        // 先按已保存的模式刷新一次,再挂事件 —— 避免初始化赋值时重复触发
+        UpdateEdgeModeUi();
+        EdgeModeBox.IsCheckedChanged += (_, _) => UpdateEdgeModeUi();
         ScreenModeBox.SelectedIndex = Math.Clamp(App.Settings.ScreenMode, 0, 2);
         BufferBox.IsChecked = App.Settings.BufferEnabled;
         RepeatCountBox.Value = App.Settings.RepeatCountSafe;
@@ -64,6 +68,28 @@ public partial class SettingsWindow : Window
     {
         base.OnPointerPressed(e);
         if (!IsInputElement(e.Source as Visual)) FocusManager?.ClearFocus();
+    }
+
+    /// <summary>
+    ///     按当前模式刷新界面:
+    ///     - 地址的占位提示与说明文字:轮询用 HTTP 地址,长连接用 ws 地址;
+    ///     - 已填的地址自动转成对应格式,免得用户为了换个模式还要手改;
+    ///     - 轮询间隔 / 仅课间 / 保活间隔只在边缘模式下有意义,未勾选时整块隐藏。
+    /// </summary>
+    private void UpdateEdgeModeUi()
+    {
+        var edge = EdgeModeBox.IsChecked == true;
+
+        ServerUrlBox.Watermark = edge ? "https://your-worker.example.workers.dev" : "ws://你的服务器:3000/ws";
+        ServerUrlHintText.Text = edge
+            ? "边缘服务的 HTTP 基地址(Cloudflare Workers 等域名),不要带 /ws 路径"
+            : "WebSocket 地址,例如 wss://your-domain.com/ws(HTTPS 时用 wss://)";
+
+        var current = ServerUrlBox.Text?.Trim();
+        if (!string.IsNullOrEmpty(current))
+            ServerUrlBox.Text = edge ? AppSettings.ToHttpBase(current) : AppSettings.ToWsUrl(current);
+
+        EdgeOptionsPanel.IsVisible = edge;
     }
 
     /// <summary>沿可视树判断点击源是否属于输入类控件;它们自己会获取焦点,无需干预</summary>

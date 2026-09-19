@@ -47,6 +47,10 @@ const binding = ref(false);
  * 所以这里存的是查询结果,而不是直接拿二维码内容去绑定。
  */
 const scanResult = ref<{ classid: string; name: string; already_bound: boolean } | null>(null);
+// 弹窗显隐用独立状态,不写成 :model-value="!!scanResult" + 自定义 update handler ——
+// Modal 内部在 show 变为 true 时也会 emit update,那个写法会把 scanResult 立刻清空,
+// 表现为"扫到了但弹窗一闪即逝/完全不出现"。用 v-model 与页面其他弹窗保持一致。
+const showConfirm = ref(false);
 
 /** 扫到内容:先查教室信息,弹确认窗;真正绑定在 doBind 里 */
 async function onScanned(text: string) {
@@ -63,11 +67,18 @@ async function onScanned(text: string) {
       `/api/classrooms/lookup?classid=${classid}`, {kind: 'teacher'},
     );
     scanResult.value = {...r.classroom, already_bound: r.already_bound};
+    showConfirm.value = true;
   } catch (e: any) {
     toast(e.message ?? '识别失败', 'error');
   } finally {
     looking.value = false;
   }
+}
+
+/** 关闭确认弹窗(取消或绑定完成后) */
+function closeConfirm() {
+  showConfirm.value = false;
+  scanResult.value = null;
 }
 
 /** 确认绑定:把教室加进自己的列表 */
@@ -83,7 +94,7 @@ async function doBind() {
     // store 里的教室列表来自 /api/auth/me,重新拉一次它才会包含刚绑定的教室
     setTeacher(await api<TeacherInfo>('/api/auth/me', {kind: 'teacher'}));
     setCurrentClassid(r.classroom.classid); // 顺手切到刚绑定的教室
-    scanResult.value = null;
+    closeConfirm();
     toast(`已绑定「${r.classroom.name || '未命名教室'}」`, 'success');
   } catch (e: any) {
     toast(e.message ?? '绑定失败', 'error');
@@ -302,7 +313,7 @@ function logout() {
     <QrScanner v-if="showScan" @detected="onScanned" @close="showScan = false"/>
 
     <!-- 二级确认:二维码里只有编号,名称是刚查出来的,让教师核对后再绑定 -->
-    <Modal :model-value="!!scanResult" title="确认添加教室" @update:model-value="scanResult = null">
+    <Modal v-model="showConfirm" title="确认添加教室">
       <div v-if="scanResult" style="text-align: center; padding: 4px 0 8px">
         <i class="fa-solid fa-chalkboard" style="color: var(--blue); font-size: 30px"/>
         <div style="font-size: 17px; font-weight: 600; margin: 12px 0 8px">
@@ -314,7 +325,7 @@ function logout() {
         </p>
       </div>
       <template #footer>
-        <button class="btn btn-secondary" @click="scanResult = null">取消</button>
+        <button class="btn btn-secondary" @click="closeConfirm">取消</button>
         <button :disabled="binding" class="btn btn-primary" @click="doBind">
           {{ binding ? '绑定中…' : '确认绑定' }}
         </button>

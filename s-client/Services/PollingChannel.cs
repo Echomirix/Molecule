@@ -67,16 +67,20 @@ public class PollingChannel : IPlayerChannel
         {
             if (_idle)
             {
-                // 待机:不拉数据(上课期间不会有呼叫播报),只刷新在线时间
-                await KeepAliveAsync(token);
+                // 待机(上课):不拉数据 —— 呼叫只在课间播报,上课期间拉取毫无收益。
+                // 保活间隔为 0 时连保活都省掉,此时本机在服务端会显示为离线,
+                // 但下课由本机 IPC 事件立刻唤醒,所以这个"离线"只存在于上课期间。
+                if (_settings.IdlePollIntervalSafe > 0) await KeepAliveAsync(token);
             }
             else
             {
                 SetConnected(await PollOnceAsync(token));
             }
 
+            // 保活间隔为 0(不保活)时无限等待,直到 SetIdle(false) 把它唤醒
             var seconds = _idle ? _settings.IdlePollIntervalSafe : _settings.PollIntervalSafe;
-            if (!await WaitAsync(TimeSpan.FromSeconds(seconds), token)) return;
+            var delay = seconds > 0 ? TimeSpan.FromSeconds(seconds) : Timeout.InfiniteTimeSpan;
+            if (!await WaitAsync(delay, token)) return;
         }
     }
 

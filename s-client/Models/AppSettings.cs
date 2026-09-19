@@ -63,14 +63,19 @@ public class AppSettings
     public bool PollOnlyWhenBreaking { get; set; }
 
     /// <summary>
-    ///     上课(待机)期间的保活间隔(秒)。不为 0 是为了让服务端仍把本机视为在线 ——
-    ///     否则教师在界面上会看到教室"离线",而实际上只是待机。
+    ///     上课(待机)期间的保活间隔(秒)。**0 = 完全不发请求**(默认)。
+    ///
+    ///     HTTP 轮询没有"连接"需要维持,保活的唯一作用是让服务端的 last_seen_at 不过期,
+    ///     进而影响两处显示:教师端发呼叫时的"教室是否在线"提示、电教后台的在线圆点与统计。
+    ///     与播报无关 —— 上课期间的呼叫本来就会入队、下课照常播。
+    ///     所以不在意这个显示时,设为 0 最省:上课期间一个请求都不发。
     /// </summary>
-    public int IdlePollIntervalSeconds { get; set; } = 300;
+    public int IdlePollIntervalSeconds { get; set; }
 
-    /// <summary>钳制后的待机间隔(30-3600 秒)</summary>
+    /// <summary>钳制后的待机间隔:0 = 不保活;否则 30-3600 秒</summary>
     [JsonIgnore]
-    public int IdlePollIntervalSafe => Math.Clamp(IdlePollIntervalSeconds, 30, 3600);
+    public int IdlePollIntervalSafe
+        => IdlePollIntervalSeconds <= 0 ? 0 : Math.Clamp(IdlePollIntervalSeconds, 30, 3600);
 
     /// <summary>
     ///     边缘模式使用的 HTTP 基地址,由 <see cref="ServerUrl" /> 推导。

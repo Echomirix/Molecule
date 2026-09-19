@@ -158,7 +158,7 @@ public partial class SettingsWindow : Window
         App.Settings.PollIntervalSeconds = (int)(pollInterval ?? 30m);
         // 这两项由状态机每次判定时读取,保存即生效,无需重建通道
         App.Settings.PollOnlyWhenBreaking = PollOnlyBreakingBox.IsChecked == true;
-        App.Settings.IdlePollIntervalSeconds = (int)(idlePollInterval ?? 300m);
+        App.Settings.IdlePollIntervalSeconds = (int)(idlePollInterval ?? 0m);
         App.Settings.ScreenMode = ScreenModeBox.SelectedIndex >= 0 ? ScreenModeBox.SelectedIndex : 0;
         App.Settings.BufferEnabled = BufferBox.IsChecked == true;
         App.Settings.AudioRepeatCount = (int)(repeatCount ?? 1m);

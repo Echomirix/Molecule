@@ -32,17 +32,17 @@
                                        Minimum="2" Maximum="3600" Increment="1" FormatString="0" />
                         <TextBlock Text="秒" FontSize="13" VerticalAlignment="Center" />
                     </StackPanel>
-                    <CheckBox x:Name="PollOnlyBreakingBox" Content="仅课间轮询(上课时低频保活)" />
+                    <CheckBox x:Name="PollOnlyBreakingBox" Content="仅课间轮询(上课时不拉取)" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock Text="保活间隔" FontSize="13" VerticalAlignment="Center" Width="64" />
                         <NumericUpDown x:Name="IdlePollBox" Width="140"
-                                       Minimum="30" Maximum="3600" Increment="10" FormatString="0" />
+                                       Minimum="0" Maximum="3600" Increment="30" FormatString="0" />
                         <TextBlock Text="秒" FontSize="13" VerticalAlignment="Center" />
                     </StackPanel>
                 </StackPanel>
 
                 <TextBlock FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap"
-                           Text="边缘 / Serverless 部署无法维持 WebSocket 长连接,勾选后改用 HTTP 轮询。呼叫到达与撤销生效的延迟最长等于轮询间隔。勾选「仅课间轮询」后,上课期间不再拉取数据,只按保活间隔刷新在线状态 —— 呼叫只在课间播报,这样能省掉绝大部分请求。" />
+                           Text="边缘 / Serverless 部署无法维持 WebSocket 长连接,勾选后改用 HTTP 轮询。呼叫到达与撤销生效的延迟最长等于轮询间隔。勾选「仅课间轮询」后上课期间不再拉取数据。保活间隔:0 = 上课期间一个请求都不发(教室在电教后台会显示为离线,下课瞬间自动恢复);大于 0 则按该间隔刷新在线状态。" />
             </StackPanel>
 
             <!-- 播放屏幕 -->

@@ -42,7 +42,7 @@ function requireEnv(name: string, fallback?: string): string {
 export const config: Config = {
     ip: requireEnv('IP', '0.0.0.0'),
     port: Number(env.PORT ?? 3000),
-    databaseUrl: requireEnv('DATABASE_URL', 'postgres://postgres:postgres@localhost:5432/callsystem'),
+    databaseUrl: requireEnv('DATABASE_URL', 'postgres://postgres:postgres@localhost:5432/molecule'),
     adminInitUser: requireEnv('ADMIN_INIT_USER', 'admin'),
     adminInitPass: requireEnv('ADMIN_INIT_PASS', 'change-me-please'),
     // DEV=1 由 scripts/dev.mjs 注入:开发模式下不托管 public/ 构建产物,页面跳转到 Vite dev server

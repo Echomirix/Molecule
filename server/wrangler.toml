@@ -6,13 +6,13 @@
 #
 # 部署步骤:
 #   1. npm run build                                   # tsc 输出到 dist/
-#   2. npx wrangler d1 create class-call               # 创建 D1,把返回的 id 填到下面
-#   3. npx wrangler d1 migrations apply class-call     # 建表(用 migrations/ 下的脚本)
+#   2. npx wrangler d1 create molecule                 # 创建 D1,把返回的 id 填到下面
+#   3. npx wrangler d1 migrations apply molecule       # 建表(用 migrations/ 下的脚本)
 #   4. npx wrangler secret put ADMIN_TOKEN_SECRET      # 必须设置,否则签名密钥是公开默认值
 #   5. npx wrangler secret put ADMIN_INIT_PASS         # 初始管理员密码
 #   6. npx wrangler deploy
 
-name = "class-call-server"
+name = "molecule"
 main = "dist/worker.js"
 compatibility_date = "2026-09-01"
 # nodejs_compat 让 process.env 可用,从而读到下面的 [vars] 与上面的 secrets
@@ -26,8 +26,8 @@ binding = "ASSETS"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "class-call"
-# 执行 `npx wrangler d1 create class-call` 后,把返回的 database_id 填到这里
+database_name = "molecule"
+# 执行 `npx wrangler d1 create molecule` 后,把返回的 database_id 填到这里
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 

@@ -8,7 +8,7 @@
  * 用法(务必指向测试库,库名带 test_ 前缀):
  *   cd server
  *   npm run build
- *   DATABASE_URL=postgres://user:pass@host:5432/test_callsystem node scripts/verify-sql.mjs
+ *   DATABASE_URL=postgres://user:pass@host:5432/test_molecule node scripts/verify-sql.mjs
  *
  * 脚本会在末尾删除自己写入的测试数据,不留痕迹。
  */

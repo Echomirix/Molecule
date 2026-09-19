@@ -1,5 +1,5 @@
 /* 教室呼叫 C 端 Service Worker:离线壳 + 缓存静态资源 */
-const CACHE = 'call-system-v1';
+const CACHE = 'molecule-v1';
 
 self.addEventListener('install', (event) => {
     self.skipWaiting();

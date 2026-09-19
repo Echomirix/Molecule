@@ -68,11 +68,11 @@ jobs:
       # 幂等:已应用过的迁移会跳过。首次部署会在这里建表。
       - name: 应用 D1 迁移
         working-directory: server
-        run: npx --yes wrangler d1 migrations apply class-call --remote
+        run: npx wrangler d1 migrations apply molecule --remote
 
       - name: 部署
         working-directory: server
-        run: npx --yes wrangler deploy
+        run: npx wrangler deploy
 
       # 运行时密钥同步到 Cloudflare:值从 GitHub Secrets 读,经 stdin 交给 wrangler,
       # 因此不会出现在命令行参数、构建日志或仓库文件里。
@@ -87,12 +87,12 @@ jobs:
           if [ -z "${ADMIN_TOKEN_SECRET:-}" ]; then
             echo "::warning::未配置 GitHub Secret ADMIN_TOKEN_SECRET,线上将使用开发默认签名密钥,管理员令牌可被伪造"
           else
-            printf '%s' "$ADMIN_TOKEN_SECRET" | npx --yes wrangler secret put ADMIN_TOKEN_SECRET
+            printf '%s' "$ADMIN_TOKEN_SECRET" | npx wrangler secret put ADMIN_TOKEN_SECRET
             echo "ADMIN_TOKEN_SECRET 已同步" >> "$GITHUB_STEP_SUMMARY"
           fi
           if [ -z "${ADMIN_INIT_PASS:-}" ]; then
             echo "::notice::未配置 ADMIN_INIT_PASS,仅在首次初始化管理员时才会用到"
           else
-            printf '%s' "$ADMIN_INIT_PASS" | npx --yes wrangler secret put ADMIN_INIT_PASS
+            printf '%s' "$ADMIN_INIT_PASS" | npx wrangler secret put ADMIN_INIT_PASS
             echo "ADMIN_INIT_PASS 已同步" >> "$GITHUB_STEP_SUMMARY"
           fi

@@ -1,5 +1,5 @@
 {
-  "name": "call-system-server",
+  "name": "molecule-server",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -13,9 +13,9 @@
     "verify:bundle": "node scripts/check-worker-bundle.mjs",
     "deploy:worker": "wrangler deploy",
     "worker:tail": "wrangler tail",
-    "migrate:d1": "wrangler d1 migrations apply class-call --remote",
-    "migrate:d1:local": "wrangler d1 migrations apply class-call --local",
-    "d1:create": "wrangler d1 create class-call",
+    "migrate:d1": "wrangler d1 migrations apply molecule --remote",
+    "migrate:d1:local": "wrangler d1 migrations apply molecule --local",
+    "d1:create": "wrangler d1 create molecule",
     "dev": "node scripts/dev.mjs",
     "dev:server": "tsx watch src/index.ts"
   },
@@ -31,6 +31,7 @@
     "@types/pg": "^8.11.10",
     "@types/ws": "^8.5.12",
     "tsx": "^4.19.1",
-    "typescript": "^5.6.2"
+    "typescript": "^5.6.2",
+    "wrangler": "^4.134.0"
   }
 }

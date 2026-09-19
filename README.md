@@ -30,7 +30,7 @@ npm test                    # 单元测试
 npm run dev                 # 开发:并行拉起服务器热重载 + 前端 Vite dev server
 ```
 
-> 注:若本地无 PostgreSQL,先用 `psql -c "CREATE DATABASE callsystem"` 建库。
+> 注:若本地无 PostgreSQL,先用 `psql -c "CREATE DATABASE molecule"` 建库。
 
 ## 前端开发(C 端 + 电教后台)
 

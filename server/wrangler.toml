@@ -1,0 +1,43 @@
+# Cloudflare Workers 部署配置(边缘模式)。
+#
+# 与常驻 Node 部署共用同一套代码:API 路由、状态机、数据访问完全一致。差别只有三处
+# (见 src/config.ts 关于 Runtime 的说明)—— 其中 WebSocket 与定时器在边缘由
+# 轮询(/api/player/sync)与 Cron Triggers 替代。
+#
+# 部署步骤:
+#   1. npm run build                                   # tsc 输出到 dist/
+#   2. npx wrangler d1 create class-call               # 创建 D1,把返回的 id 填到下面
+#   3. npx wrangler d1 migrations apply class-call     # 建表(用 migrations/ 下的脚本)
+#   4. npx wrangler secret put ADMIN_TOKEN_SECRET      # 必须设置,否则签名密钥是公开默认值
+#   5. npx wrangler secret put ADMIN_INIT_PASS         # 初始管理员密码
+#   6. npx wrangler deploy
+
+name = "class-call-server"
+main = "dist/worker.js"
+compatibility_date = "2026-09-01"
+# nodejs_compat 让 process.env 可用,从而读到下面的 [vars] 与上面的 secrets
+compatibility_flags = ["nodejs_compat"]
+
+# 前端构建产物(C 端 + 电教后台)。client 构建输出到 server/public。
+# 带 binding 才能在代码里通过 env.ASSETS.fetch() 主动取文件(SPA 回退需要)。
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "class-call"
+# 执行 `npx wrangler d1 create class-call` 后,把返回的 database_id 填到这里
+database_id = "replace-with-real-d1-id"
+migrations_dir = "migrations"
+
+# 定时任务:替代常驻进程里的 setInterval。
+# playing 超时回退需要分钟级粒度,历史清理在同一轮里顺带完成。
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+RUNTIME = "serverless"
+ADMIN_INIT_USER = "admin"
+# 敏感值不写在此处,用 `npx wrangler secret put <NAME>`:
+#   ADMIN_TOKEN_SECRET、ADMIN_INIT_PASS

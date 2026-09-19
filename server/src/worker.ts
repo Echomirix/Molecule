@@ -1,0 +1,69 @@
+import {setDbDriver} from './db.js';
+import {D1Driver} from './db/d1.js';
+import type {D1Database} from './db/d1.js';
+import {createApp} from './app.js';
+import {cleanupHistory, recoverPlayingTimeout} from './services/calls.js';
+import {cleanupPlayerCommands} from './services/playerCommands.js';
+
+/**
+ * Workers 环境绑定。
+ *
+ * 只声明用到的成员,不引入 @cloudflare/workers-types —— 那套全局类型会与 @types/node
+ * 互相冲突,而本项目要在一次 tsc 里同时编译两种运行时。
+ */
+export interface WorkerEnv {
+    /** D1 数据库绑定(见 wrangler.toml 的 d1_databases) */
+    DB: D1Database;
+    /** 静态资源绑定(Workers Assets);未配置时为 undefined */
+    ASSETS?: { fetch(request: Request): Promise<Response> };
+}
+
+/** Cron 触发事件(只用到时间戳,这里不引 workers-types 的完整定义) */
+interface ScheduledEvent {
+    scheduledTime: number;
+}
+
+/** Workers 的执行上下文(只用到 waitUntil) */
+interface ExecutionContext {
+    waitUntil(promise: Promise<unknown>): void;
+}
+
+/**
+ * 应用实例在模块级构造一次,由 isolate 复用 —— 与 Node 侧"启动时构造一次"等价。
+ * 路由、中间件、错误处理全部来自 app.ts,与常驻模式完全同一份代码。
+ */
+const app = createApp({
+    // 静态资源交给 ASSETS 绑定(Wrangler 的 assets 配置);未绑定时保持 404
+    notFound: (c) => {
+        const assets = (c.env as unknown as WorkerEnv | undefined)?.ASSETS;
+        return assets ? assets.fetch(c.req.raw) : c.json({error: '接口不存在'}, 404);
+    },
+});
+
+export default {
+    async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
+        // D1 驱动按请求注入:绑定是请求级的,而注入本身只是一次赋值。
+        // 不注入 Broadcaster —— 边缘模式没有长连接,门面会自动空转,由轮询投递。
+        setDbDriver(new D1Driver(env.DB));
+        // Hono 的 fetch 签名对 Bindings 有额外泛型约束,这里按运行时实际情况传入
+        return app.fetch(request, env as never, ctx as never);
+    },
+
+    /**
+     * 定时任务(Cron Triggers),替代常驻进程里的 setInterval。
+     *
+     * 频率由 wrangler.toml 的 crons 决定:playing 超时回退需要分钟级粒度,
+     * 因此统一每分钟跑一轮,历史清理顺带完成 —— 它的开销远小于一次查询。
+     */
+    async scheduled(_event: ScheduledEvent, env: WorkerEnv, ctx: ExecutionContext): Promise<void> {
+        setDbDriver(new D1Driver(env.DB));
+        ctx.waitUntil((async () => {
+            const rolled = await recoverPlayingTimeout();
+            const history = await cleanupHistory();
+            const commands = await cleanupPlayerCommands();
+            if (rolled > 0 || history > 0 || commands > 0) {
+                console.log(`[cron] playing 回退 ${rolled} 条,清理历史 ${history} 条,清理指令 ${commands} 条`);
+            }
+        })());
+    },
+};

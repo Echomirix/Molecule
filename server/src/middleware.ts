@@ -80,7 +80,12 @@ export async function requireClassroomAccess(c: Context<AppEnv>, classid: string
 
 // ---- 无状态 admin_token(签名 + 过期时间,登录时签发) ----
 
-const ADMIN_SECRET = process.env.ADMIN_TOKEN_SECRET ?? 'call-system-dev-secret';
+// 与 config.ts 同理:边缘运行时没有 process 全局,直接访问会抛 ReferenceError。
+// Workers 侧需开启 nodejs_compat,并用 `wrangler secret put ADMIN_TOKEN_SECRET` 设置该值;
+// 没设时会退回下面的开发默认值 —— 生产部署必须显式配置,否则签名密钥是公开的。
+const ADMIN_SECRET =
+    (globalThis as { process?: { env?: Record<string, string | undefined> } })
+        .process?.env?.ADMIN_TOKEN_SECRET ?? 'call-system-dev-secret';
 const ADMIN_TTL_MS = 12 * 60 * 60_000; // 12 小时
 
 export interface AdminTokenPayload {

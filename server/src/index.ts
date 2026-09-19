@@ -1,21 +1,14 @@
+// .env 的加载必须在最前:config.ts 在模块求值阶段就读取环境变量
+import 'dotenv/config';
 import type {Server} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {Hono} from 'hono';
 import {serve} from '@hono/node-server';
 import {serveStatic} from '@hono/node-server/serve-static';
 import {closeDb, ensureDatabase, pool, setDbDriver} from './db.js';
 import {PgDriver} from './db/pg.js';
 import {config, HISTORY_RETENTION_DAYS, PLAYING_TIMEOUT_MS} from './config.js';
-import {errorHandler} from './middleware.js';
-import type {AppEnv} from './middleware.js';
-import {authRouter} from './routes/auth.js';
-import {callsRouter} from './routes/calls.js';
-import {studentsRouter} from './routes/students.js';
-import {presetsRouter} from './routes/presets.js';
-import {classroomsRouter} from './routes/classrooms.js';
-import {playerRouter} from './routes/player.js';
-import {adminRouter} from './routes/admin.js';
+import {createApp} from './app.js';
 import {attachWebSocket, startHeartbeat} from './ws.js';
 import {cleanupHistory, recoverPending, recoverPlayingTimeout} from './services/calls.js';
 import {cleanupPlayerCommands} from './services/playerCommands.js';
@@ -32,66 +25,6 @@ setDbDriver(new PgDriver(config.databaseUrl));
 // 边缘模式没有长连接,保持空实现 —— 数据已落库,由 /api/player/sync 轮询投递。
 if (config.runtime === 'server') setBroadcaster(wsBroadcaster);
 
-const app = new Hono<AppEnv>();
-
-// 简单请求日志
-app.use('*', async (c, next) => {
-    if (c.req.method !== 'GET') console.log(`[http] ${c.req.method} ${c.req.path}`);
-    await next();
-});
-
-// API 路由
-app.route('/api/auth', authRouter);
-app.route('/api/calls', callsRouter);
-app.route('/api/students', studentsRouter);
-app.route('/api/presets', presetsRouter);
-app.route('/api/classrooms', classroomsRouter);
-app.route('/api/player', playerRouter); // S 端轮询通道(边缘模式;WS 模式不使用)
-app.route('/api/admin', adminRouter);
-
-// 健康检查
-app.get('/api/health', (c) => c.json({ok: true}));
-
-if (config.devMode) {
-    // 开发模式:页面导航重定向到 Vite dev server,避免访问到 public/ 中的构建产物。
-    // 仅拦截 HTML 导航;静态资源与 API 不受影响(资源实际由 Vite 提供)。
-    //
-    // Hono 的路径只支持字符串与通配符,不支持正则 —— 所以用通配中间件 + 内部判断,
-    // 而不是原先 Express 的 app.get(/^\/(?!api|ws).*/)。
-    app.use('*', async (c, next) => {
-        const path = c.req.path;
-        if (path.startsWith('/api') || path.startsWith('/ws')) return next();
-        if (/\.[a-z0-9]+$/i.test(path)) return next();
-        if (!c.req.header('accept')?.includes('text/html')) return next();
-        const search = new URL(c.req.url).search;
-        return c.redirect(config.clientDevUrl + path + search, 302);
-    });
-} else {
-    // 静态托管(C 端构建产物 + 电教后台,由 client 构建输出到 public/);
-    // 文件不存在时 serveStatic 会自动让行,交给下面的 notFound
-    app.use('*', serveStatic({root: './public'}));
-
-    // /admin 显式路由(电教后台入口)
-    app.get('/admin', serveStatic({root: './public', path: 'admin.html'}));
-}
-
-/**
- * 兜底路由。
- *
- * 关键点:/api 与 /ws 下的未匹配路径必须保持 404,不能被 SPA 回退吞掉 ——
- * 否则前端调错接口时会拿到一份 HTML,再当作 JSON 解析,报出难以定位的错误。
- * (原 Express 版本的 fallback 里有这个判断,迁移时不能丢。)
- */
-app.notFound((c) => {
-    const path = c.req.path;
-    if (path.startsWith('/api') || path.startsWith('/ws') || config.devMode) {
-        return c.json({error: '接口不存在'}, 404);
-    }
-    return c.html(indexHtml());
-});
-
-app.onError(errorHandler);
-
 // index.html 只在首次访问时读一次:SPA 回退是高频路径,不宜每次读盘
 let cachedIndexHtml: string | null = null;
 
@@ -100,6 +33,21 @@ function indexHtml(): string {
         cachedIndexHtml = readFileSync(join(process.cwd(), 'public', 'index.html'), 'utf8');
     }
     return cachedIndexHtml;
+}
+
+// 与 worker.ts 共用同一套路由与中间件,差别只在静态托管与定时任务
+const app = createApp({
+    // C 端 SPA fallback:其余非 API 路径回 index.html
+    notFound: (c) => c.html(indexHtml()),
+});
+
+if (!config.devMode) {
+    // 静态托管(C 端构建产物 + 电教后台,由 client 构建输出到 public/)。
+    // 这些中间件注册在 createApp 之后仍然生效:它们参与"匹配",而 notFound 只在无匹配时兜底。
+    app.use('*', serveStatic({root: './public'}));
+
+    // /admin 显式路由(电教后台入口)
+    app.get('/admin', serveStatic({root: './public', path: 'admin.html'}));
 }
 
 // @hono/node-server 返回底层 http.Server,WebSocket 的 upgrade 监听仍可挂在上面。
@@ -165,7 +113,7 @@ async function start(): Promise<void> {
     // 导致 S 端"莫名离线"后仍被算作在线、推送静默丢失)
     if (wss) startHeartbeat(wss);
 
-    // 定时任务只对常驻进程有意义;边缘平台改用 Cron Triggers(见 worker 入口)
+    // 定时任务只对常驻进程有意义;边缘平台改用 Cron Triggers(见 worker.ts)
     if (config.runtime === 'server') {
         // playing 超时回退(每 30s)
         setInterval(() => {

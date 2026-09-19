@@ -1,3 +1,5 @@
+// .env 的加载移到入口第一行(config.ts 不再 import dotenv —— 它读 fs,Workers 没有)
+import 'dotenv/config';
 import {closeDb, ensureDatabase, setDbDriver} from './db.js';
 import {PgDriver} from './db/pg.js';
 import {config} from './config.js';

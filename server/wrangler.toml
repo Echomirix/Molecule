@@ -58,3 +58,7 @@ ADMIN_INIT_USER = "admin"
 # 设置方式(任选其一):
 #   npx wrangler secret put ADMIN_TOKEN_SECRET
 #   GitHub Secrets 中配置同名项,由 deploy-worker 工作流自动同步
+
+[observability.logs]
+enabled = true
+invocation_logs = true

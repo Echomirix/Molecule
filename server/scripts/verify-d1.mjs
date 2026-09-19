@@ -160,6 +160,36 @@ check('jsonb → TEXT(audit_logs.detail 存 JSON 字符串)', () => {
     eq(JSON.parse(row.detail).name, '张老师', 'detail 应能解析回对象');
 });
 
+check('TEXT PRIMARY KEY 允许 NULL —— 应用层必须自己传 id', () => {
+    // 这条守卫的来历:admins.id 没有 DEFAULT,而 INSERT 漏传了 id。
+    // PostgreSQL 有 DEFAULT gen_random_uuid() 会自动补上,SQLite 则静默写入 NULL ——
+    // 于是"登录能成功、但之后所有走 requireAdmin 的请求都报账号不存在"。
+    // 两端行为不同,本地(Node + PG)测不出来,因此在这里把平台行为钉住。
+
+    // 1. 显式传 id 时一切正常(应用层现在就是这么做的)
+    const id = crypto.randomUUID();
+    db.prepare('INSERT INTO admins (id, username, password_hash, must_change_password) VALUES (?, ?, ?, 1)')
+        .run(id, 'with-id', 'x');
+    eq(db.prepare('SELECT id FROM admins WHERE username = ?').get('with-id').id, id, '显式传入的 id');
+
+    // 2. 不传 id 时确实会变成 NULL —— 这正是要避开的坑;若哪天不再是 NULL,
+    //    说明 SQLite 行为变了,这条断言会提醒我们重新审视上面的假设
+    db.prepare('INSERT INTO admins (username, password_hash, must_change_password) VALUES (?, ?, 1)')
+        .run('without-id', 'x');
+    eq(db.prepare('SELECT id FROM admins WHERE username = ?').get('without-id').id, null,
+        '漏传 id 时应为 NULL(平台的宽容行为,不是可依赖的默认值)');
+
+    // 3. 对照:INTEGER PRIMARY KEY 才是自增别名,省略即自动生成
+    //    (students.classid 有外键,先备一个教室)
+    db.prepare('INSERT INTO classrooms (classid, name) VALUES (?, ?)').run('c-pk', '主键对照教室');
+    const auto = db.prepare('INSERT INTO students (classid, name) VALUES (?, ?) RETURNING id')
+        .get('c-pk', '自增对照');
+    if (typeof auto.id !== 'number' || auto.id <= 0) {
+        throw new Error(`INTEGER PRIMARY KEY 应自动生成正整数,实际:${auto.id}`);
+    }
+    return `自增得到 id=${auto.id}`;
+});
+
 console.log('');
 console.log(`通过 ${passed} 项${failures.length ? `,失败 ${failures.length} 项` : ''}`);
 if (failures.length) {

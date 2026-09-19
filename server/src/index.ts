@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import express from 'express';
-import {closeDb, pool, setDbDriver} from './db.js';
+import {closeDb, ensureDatabase, pool, setDbDriver} from './db.js';
 import {PgDriver} from './db/pg.js';
 import {config, HISTORY_RETENTION_DAYS, PLAYING_TIMEOUT_MS} from './config.js';
 import {errorHandler} from './middleware.js';
@@ -89,6 +89,10 @@ async function ensureInitialAdmin(): Promise<void> {
 }
 
 async function start(): Promise<void> {
+    // 数据库不存在时自动创建(需要账号有 CREATEDB 权限);
+    // 与建表同属迁移范畴,因此由 AUTO_MIGRATE 一并控制
+    if (config.autoMigrate) await ensureDatabase();
+
     // 验证数据库连接
     await pool.query('SELECT 1');
     console.log('[init] 数据库连接正常');

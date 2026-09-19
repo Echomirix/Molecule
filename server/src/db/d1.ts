@@ -26,6 +26,9 @@ export interface D1Database
  *      SQLite 原生支持 ?NNN 编号参数,且同一编号多次出现共用同一个值,
  *      与 PostgreSQL 的 $n 语义一致,因此可以机械替换而不必重排参数顺序。
  *   2. 返回值:D1 给的是 {results, meta},这里归一成 {rows, rowCount}。
+ *
+ * 不实现 ensureDatabase:D1 的数据库在 Cloudflare 后台创建,没有对应的 SQL 入口;
+ * 表结构仍由 applySchema 在启动时自动应用。
  */
 export class D1Driver implements DbDriver
 {

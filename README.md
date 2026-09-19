@@ -22,10 +22,10 @@ docs/            方案与使用指南
 
 ```bash
 cd server
-cp .env.example .env        # 配置 DATABASE_URL 等(需先建好 callsystem 数据库)
+cp .env.example .env        # 配置 DATABASE_URL 等
 npm install --ignore-scripts
 npm run build
-npm start                   # 启动 http://0.0.0.0:3000(首次启动自动建表;托管 public/ 构建产物)
+npm start                   # 启动 http://0.0.0.0:3000(首次启动自动建库 + 建表;托管 public/ 构建产物)
 npm test                    # 单元测试
 npm run dev                 # 开发:并行拉起服务器热重载 + 前端 Vite dev server
 ```

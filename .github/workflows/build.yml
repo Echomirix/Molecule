@@ -76,7 +76,8 @@ jobs:
             .env.example     环境变量样例
 
           部署步骤:
-            1. 安装 PostgreSQL 16,创建数据库(默认名 callsystem)
+            1. 安装 PostgreSQL 16(数据库与表会在首次启动时自动创建;
+               需要账号具备 CREATEDB 权限,否则请手工建库)
             2. 复制 .env.example 为 .env,按需修改
                PORT / DATABASE_URL / ADMIN_INIT_USER / ADMIN_INIT_PASS
             3. 启动:npm start(等价于 node dist/index.js)

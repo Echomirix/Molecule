@@ -24,6 +24,14 @@ export interface QueryResult<T = any> {
 export interface DbDriver {
     query<T = any>(sql: string, params?: unknown[]): Promise<QueryResult<T>>;
 
+    /**
+     * 确保目标数据库存在(不存在则创建),让部署省掉手工 createdb。
+     * 只有"库是独立对象"的数据库需要:PostgreSQL 实现之;
+     * D1 的库在 Cloudflare 后台创建,故不实现。
+     * 失败时应抛出带明确指引的错误,而不是静默继续。
+     */
+    ensureDatabase?(): Promise<void>;
+
     /** 释放连接池(Node 优雅退出用;D1 没有常驻连接,可不实现) */
     close?(): Promise<void>;
 }
@@ -44,6 +52,14 @@ function requireDriver(): DbDriver {
 export const pool = {
     query: <T = any>(sql: string, params?: unknown[]) => requireDriver().query<T>(sql, params),
 };
+
+/**
+ * 确保数据库存在(不存在则自动创建)。
+ * 需要账号具备 CREATEDB 权限;没有权限时会给出"手工创建"的明确指引。
+ */
+export async function ensureDatabase(): Promise<void> {
+    await driver?.ensureDatabase?.();
+}
 
 /** 关闭数据库连接(Node 优雅退出时调用) */
 export async function closeDb(): Promise<void> {

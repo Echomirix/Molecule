@@ -1,4 +1,4 @@
-import {closeDb, setDbDriver} from './db.js';
+import {closeDb, ensureDatabase, setDbDriver} from './db.js';
 import {PgDriver} from './db/pg.js';
 import {config} from './config.js';
 import {applySchema} from './schema.js';
@@ -8,6 +8,7 @@ setDbDriver(new PgDriver(config.databaseUrl));
 
 /** 手动迁移入口。注意:服务启动时也会自动应用 schema(见 index.ts)。 */
 async function migrate(): Promise<void> {
+    await ensureDatabase(); // 库不存在时先建库
     await applySchema();
     console.log('[migrate] schema 已应用');
     await closeDb();

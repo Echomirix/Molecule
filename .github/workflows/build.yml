@@ -27,7 +27,8 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: 准备 Node 22
+      # 用 24 而非 22:verify-d1 依赖 node:sqlite(Node 22.5+ 才有且需实验开关)
+      - name: 准备 Node 24
         uses: actions/setup-node@v4
         with:
           node-version: '24'

@@ -23,6 +23,12 @@ compatibility_flags = ["nodejs_compat"]
 [assets]
 directory = "./public"
 binding = "ASSETS"
+# Cloudflare 默认让静态资源直接命中、不经过 Worker。这样一来 /admin 这种
+# 有对应文件的路径就不会触发 Worker 里的初始化逻辑 —— 表现为"部署成功、
+# 迁移也应用了,但打开后台却没有账号可用"。
+# 让这两个路径先经过 Worker(它内部再回落到 ASSETS),初始化才有机会执行;
+# 其余静态资源仍走默认快路径,不额外消耗 CPU 配额。
+run_worker_first = ["/admin", "/admin/*"]
 
 [[d1_databases]]
 binding = "DB"

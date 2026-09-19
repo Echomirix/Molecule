@@ -35,8 +35,10 @@ export async function requireTeacher(req: Request, _res: Response, next: NextFun
         if (rows.length === 0) throw new HttpError(401, '会话无效');
         const t = rows[0];
         if (t.disabled) throw new HttpError(401, '账号已停用');
-        // 更新 last_used_at(异步,不阻塞)
-        pool.query('UPDATE teacher_tokens SET last_used_at = now() WHERE token = $1', [token]).catch(() => {
+        // 更新 last_used_at(异步,不阻塞)。
+        // 时间由应用层传入而非 SQL 里的 now():D1/SQLite 没有 now() 函数,
+        // 统一参数化之后同一条语句在两种运行时都能跑(约定见 db.ts 顶部)。
+        pool.query('UPDATE teacher_tokens SET last_used_at = $2 WHERE token = $1', [token, new Date()]).catch(() => {
         });
         req.teacher = {teacherId: t.id, teacherName: t.name};
         next();

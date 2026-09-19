@@ -9,15 +9,23 @@ import {S_ONLINE_WINDOW_MS} from '../config.js';
  * 在 Serverless 中根本不复存在。因此统一改为 classrooms.last_seen_at:
  * 两种模式共用一套判定,也顺带让服务端具备横向扩容的能力。
  *
- * 注意:时间比较统一用 EXTRACT(EPOCH ...) 的数值形式,而不是 interval 字面量,
- * 便于将来迁移到 SQLite/D1 时保持同一条 SQL。
+ * 注意:在线窗口的比较在应用层算成时间戳下界(见 onlineThreshold),
+ * 而不是在 SQL 里写 now() - interval —— D1/SQLite 没有这些函数。
  */
+
+/**
+ * 在线判定的时间下界:last_seen_at 早于它即视为离线。
+ * 应用层算好再传参,两种运行时的 SQL 就完全一致了。
+ */
+function onlineThreshold(): Date {
+    return new Date(Date.now() - S_ONLINE_WINDOW_MS);
+}
 
 /** 刷新 S 端活跃时间(WebSocket 建连/心跳、轮询拉取时调用) */
 export async function touchClassroom(classid: string): Promise<void> {
     await pool.query(`UPDATE classrooms
-                      SET last_seen_at = now()
-                      WHERE classid = $1`, [classid]);
+                      SET last_seen_at = $2
+                      WHERE classid = $1`, [classid, new Date()]);
 }
 
 /** 单个教室是否在线 */
@@ -27,8 +35,8 @@ export async function isOnline(classid: string): Promise<boolean> {
          FROM classrooms
          WHERE classid = $1
            AND last_seen_at IS NOT NULL
-           AND EXTRACT(EPOCH FROM (now() - last_seen_at)) * 1000 < $2`,
-        [classid, S_ONLINE_WINDOW_MS],
+           AND last_seen_at > $2`,
+        [classid, onlineThreshold()],
     );
     return rows.length > 0;
 }
@@ -39,8 +47,8 @@ export async function listOnlineClassids(): Promise<Set<string>> {
         `SELECT classid
          FROM classrooms
          WHERE last_seen_at IS NOT NULL
-           AND EXTRACT(EPOCH FROM (now() - last_seen_at)) * 1000 < $1`,
-        [S_ONLINE_WINDOW_MS],
+           AND last_seen_at > $1`,
+        [onlineThreshold()],
     );
     return new Set<string>(rows.map((r) => String(r.classid)));
 }

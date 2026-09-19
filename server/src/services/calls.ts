@@ -75,16 +75,23 @@ function schedulePendingFinalize(callId: string, label: string): void {
  */
 export async function finalizeExpiredPending(classid?: string): Promise<CallRow[]> {
     const params: unknown[] = [];
-    const scope = classid ? ` AND classid = $1` : '';
-    if (classid) params.push(classid);
+    let scope = '';
+    if (classid) {
+        params.push(classid);
+        scope = ` AND classid = $${params.length}`;
+    }
+    // 时间下界由应用层算好(D1/SQLite 没有 now())。
+    // 同一个占位符复用两次:PostgreSQL 与 SQLite 的编号参数都允许这样写。
+    params.push(new Date());
+    const nowParam = `$${params.length}`;
 
     const {rows} = await pool.query(
         `UPDATE calls
          SET status = 'queued',
-             pushed_at = now()
+             pushed_at = ${nowParam}
          WHERE status = 'pending'
            AND pending_expire_at IS NOT NULL
-           AND pending_expire_at <= now()${scope} RETURNING *`,
+           AND pending_expire_at <= ${nowParam}${scope} RETURNING *`,
         params,
     );
     const calls = rows.map(rowToCall);
@@ -104,16 +111,19 @@ export async function finalizeExpiredPending(classid?: string): Promise<CallRow[
  * 避免把陈年历史一次拉出来。
  */
 export async function listCancelledSince(classid: string, since: Date | null): Promise<string[]> {
+    // since 为空(首次同步)时回看最近 5 分钟。
+    // 下界在应用层算好 —— D1/SQLite 没有 now() - interval 这种写法。
+    const from = since ?? new Date(Date.now() - 5 * 60_000);
     const {rows} = await pool.query(
         `SELECT id
          FROM calls
          WHERE classid = $1
            AND status = 'cancelled'
            AND cancelled_at IS NOT NULL
-           AND cancelled_at > COALESCE($2, now() - interval '5 minutes')
+           AND cancelled_at > $2
          ORDER BY cancelled_at DESC
          LIMIT 50`,
-        [classid, since],
+        [classid, from],
     );
     return rows.map((r) => String(r.id));
 }
@@ -123,10 +133,10 @@ export async function finalizePending(callId: string): Promise<void> {
     const {rows} = await pool.query(
         `UPDATE calls
          SET status = 'queued',
-             pushed_at = now()
+             pushed_at = $2
          WHERE id = $1
            AND status = 'pending' RETURNING *`,
-        [callId],
+        [callId, new Date()],
     );
     if (rows.length === 0) return; // 已被撤销或已处理
     const call = rowToCall(rows[0]);
@@ -140,13 +150,15 @@ export async function recoverPending(): Promise<void> {
     // 已到期的 pending 由 finalizeExpiredPending 在读取时懒计算,无需启动恢复。
     if (config.runtime !== 'server') return;
 
-    // 已到期 -> 转 queued 并推送
+    // 已到期 -> 转 queued 并推送(时间下界应用层算好)
+    const now = new Date();
     const {rows: expired} = await pool.query(
         `UPDATE calls
          SET status = 'queued',
-             pushed_at = now()
+             pushed_at = $1
          WHERE status = 'pending'
-           AND pending_expire_at <= now() RETURNING *`,
+           AND pending_expire_at <= $1 RETURNING *`,
+        [now],
     );
     for (const r of expired) {
         const call = rowToCall(r);
@@ -158,7 +170,8 @@ export async function recoverPending(): Promise<void> {
         `SELECT id, pending_expire_at
          FROM calls
          WHERE status = 'pending'
-           AND pending_expire_at > now()`,
+           AND pending_expire_at > $1`,
+        [now],
     );
     for (const r of pending) {
         const delay = Math.max(0, new Date(r.pending_expire_at).getTime() - Date.now());
@@ -188,9 +201,9 @@ export async function cancelCall(params: {
     const {rows: updated} = await pool.query(
         `UPDATE calls
          SET status = 'cancelled',
-             cancelled_at = now()
+             cancelled_at = $2
          WHERE id = $1 RETURNING *`,
-        [params.callId],
+        [params.callId, new Date()],
     );
     const call = rowToCall(updated[0]);
     if (existing.status === 'playing') {
@@ -249,12 +262,16 @@ export async function listCalls(params: {
     const where: string[] = ['classid = $1'];
     const values: unknown[] = [params.classid];
     if (statuses && statuses.length > 0) {
-        where.push(`status = ANY($${values.length + 1}::call_status[])`);
-        values.push(statuses);
+        // 展开成 IN ($2,$3,…),而不是 PostgreSQL 的 = ANY($n::call_status[]):
+        // 数组参数与自定义枚举类型都是 PG 专有,D1/SQLite 执行不了
+        const placeholders = statuses.map((_, i) => `$${values.length + 1 + i}`).join(', ');
+        where.push(`status IN (${placeholders})`);
+        values.push(...statuses);
     }
     const whereSql = where.join(' AND ');
 
-    const {rows: countRows} = await pool.query(`SELECT count(*) ::int AS total
+    // CAST(... AS INTEGER) 而非 ::int —— 前者两端通用
+    const {rows: countRows} = await pool.query(`SELECT CAST(count(*) AS INTEGER) AS total
                                                 FROM calls
                                                 WHERE ${whereSql}`, values);
     const total = countRows[0].total;
@@ -325,11 +342,11 @@ export async function markPlayed(callId: string, classid: string): Promise<void>
     const {rows} = await pool.query(
         `UPDATE calls
          SET status = 'played',
-             played_at = now()
+             played_at = $3
          WHERE id = $1
            AND classid = $2
            AND status IN ('playing', 'queued') RETURNING classid`,
-        [callId, classid],
+        [callId, classid, new Date()],
     );
     if (rows.length > 0) broadcastQueueUpdated(rows[0].classid);
 }
@@ -354,8 +371,10 @@ export async function recoverPlayingTimeout(): Promise<number> {
          SET status = 'queued'
          WHERE status = 'playing'
            AND pushed_at IS NOT NULL
-           AND now() - pushed_at > interval '30 seconds'
+           AND pushed_at < $1
          RETURNING classid`,
+        // 30 秒前的时间点,应用层算好(D1/SQLite 没有 now() - interval)
+        [new Date(Date.now() - 30_000)],
     );
     // 回退会让条目重新出现在 C 端队列里,逐教室广播
     for (const r of rows) broadcastQueueUpdated(r.classid);
@@ -368,7 +387,9 @@ export async function cleanupHistory(): Promise<number> {
         `DELETE
          FROM calls
          WHERE status IN ('played', 'cancelled')
-           AND created_at < now() - interval '30 days'`,
+           AND created_at < $1`,
+        // 30 天前的时间点,应用层算好
+        [new Date(Date.now() - 30 * 24 * 60 * 60_000)],
     );
     return rowCount ?? 0;
 }

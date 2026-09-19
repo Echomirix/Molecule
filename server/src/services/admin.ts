@@ -10,8 +10,8 @@ export async function listTeachers(): Promise<any[]> {
                 t.name,
                 t.disabled,
                 t.created_at,
-                (SELECT count(*) ::int FROM teacher_classroom tc WHERE tc.teacher_id = t.id) AS classroom_count,
-                (SELECT count(*) ::int FROM teacher_tokens tk WHERE tk.teacher_id = t.id)    AS device_count
+                (SELECT CAST(count(*) AS INTEGER) FROM teacher_classroom tc WHERE tc.teacher_id = t.id) AS classroom_count,
+                (SELECT CAST(count(*) AS INTEGER) FROM teacher_tokens tk WHERE tk.teacher_id = t.id)    AS device_count
          FROM teachers t
          ORDER BY t.created_at ASC`,
     );
@@ -138,7 +138,7 @@ export async function listGlobalCalls(params: {
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
     const {rows: countRows} = await pool.query(
-        `SELECT count(*) ::int AS total
+        `SELECT CAST(count(*) AS INTEGER) AS total
          FROM calls c ${whereSql}`,
         values,
     );
@@ -176,7 +176,7 @@ export async function listAuditLogs(params: {
         values.push(params.action);
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const {rows: countRows} = await pool.query(`SELECT count(*) ::int AS total
+    const {rows: countRows} = await pool.query(`SELECT CAST(count(*) AS INTEGER) AS total
                                                 FROM audit_logs ${whereSql}`, values);
     const total = countRows[0].total;
     const offset = (params.page - 1) * params.pageSize;
@@ -198,14 +198,19 @@ export async function dashboardStats(): Promise<{
     todayCalls: number;
     onlineClassrooms: number;
 }> {
+    // "今天 0 点"由应用层算好:date_trunc('day', now()) 是 PostgreSQL 专有写法,
+    // D1/SQLite 里没有 date_trunc / now
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+
     const [classrooms, teachers, todayCalls] = await Promise.all([
-        pool.query(`SELECT count(*) ::int AS c
+        pool.query(`SELECT CAST(count(*) AS INTEGER) AS c
                     FROM classrooms`),
-        pool.query(`SELECT count(*) ::int AS c
+        pool.query(`SELECT CAST(count(*) AS INTEGER) AS c
                     FROM teachers`),
-        pool.query(`SELECT count(*) ::int AS c
+        pool.query(`SELECT CAST(count(*) AS INTEGER) AS c
                     FROM calls
-                    WHERE created_at >= date_trunc('day', now())`),
+                    WHERE created_at >= $1`, [startOfDay]),
     ]);
     return {
         classrooms: classrooms.rows[0].c,

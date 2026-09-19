@@ -23,22 +23,24 @@ export async function enqueuePlayerCommand(classid: string, action: PlayerAction
 export async function takePendingCommands(classid: string): Promise<{ id: string; action: PlayerAction }[]> {
     const {rows} = await pool.query(
         `UPDATE player_commands
-         SET delivered_at = now()
+         SET delivered_at = $2
          WHERE classid = $1
            AND delivered_at IS NULL
          RETURNING id, action`,
-        [classid],
+        [classid, new Date()],
     );
     return rows.map((r) => ({id: String(r.id), action: r.action as PlayerAction}));
 }
 
 /** 清理已投递的历史指令(定时任务调用,避免表无限增长) */
 export async function cleanupPlayerCommands(): Promise<number> {
+    // 时间下界在应用层算好:D1/SQLite 没有 now() - interval
     const {rowCount} = await pool.query(
         `DELETE
          FROM player_commands
          WHERE delivered_at IS NOT NULL
-           AND delivered_at < now() - interval '1 day'`,
+           AND delivered_at < $1`,
+        [new Date(Date.now() - 24 * 60 * 60_000)],
     );
     return rowCount ?? 0;
 }

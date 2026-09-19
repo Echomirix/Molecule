@@ -75,7 +75,7 @@ const server = createServer(app);
 const wss = config.runtime === 'server' ? attachWebSocket(server) : null;
 
 async function ensureInitialAdmin(): Promise<void> {
-    const {rows} = await pool.query(`SELECT count(*) ::int AS c
+    const {rows} = await pool.query(`SELECT CAST(count(*) AS INTEGER) AS c
                                      FROM admins`);
     if (rows[0].c === 0) {
         const hash = await hashPassword(config.adminInitPass);

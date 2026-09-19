@@ -1,9 +1,14 @@
-import {createServer} from 'node:http';
-import express from 'express';
+import type {Server} from 'node:http';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {Hono} from 'hono';
+import {serve} from '@hono/node-server';
+import {serveStatic} from '@hono/node-server/serve-static';
 import {closeDb, ensureDatabase, pool, setDbDriver} from './db.js';
 import {PgDriver} from './db/pg.js';
 import {config, HISTORY_RETENTION_DAYS, PLAYING_TIMEOUT_MS} from './config.js';
 import {errorHandler} from './middleware.js';
+import type {AppEnv} from './middleware.js';
 import {authRouter} from './routes/auth.js';
 import {callsRouter} from './routes/calls.js';
 import {studentsRouter} from './routes/students.js';
@@ -27,55 +32,85 @@ setDbDriver(new PgDriver(config.databaseUrl));
 // 边缘模式没有长连接,保持空实现 —— 数据已落库,由 /api/player/sync 轮询投递。
 if (config.runtime === 'server') setBroadcaster(wsBroadcaster);
 
-const app = express();
-app.use(express.json());
+const app = new Hono<AppEnv>();
 
 // 简单请求日志
-app.use((req, _res, next) => {
-    if (req.method !== 'GET') console.log(`[http] ${req.method} ${req.path}`);
-    next();
+app.use('*', async (c, next) => {
+    if (c.req.method !== 'GET') console.log(`[http] ${c.req.method} ${c.req.path}`);
+    await next();
 });
 
 // API 路由
-app.use('/api/auth', authRouter);
-app.use('/api/calls', callsRouter);
-app.use('/api/students', studentsRouter);
-app.use('/api/presets', presetsRouter);
-app.use('/api/classrooms', classroomsRouter);
-app.use('/api/player', playerRouter); // S 端轮询通道(边缘模式;WS 模式不使用)
-app.use('/api/admin', adminRouter);
+app.route('/api/auth', authRouter);
+app.route('/api/calls', callsRouter);
+app.route('/api/students', studentsRouter);
+app.route('/api/presets', presetsRouter);
+app.route('/api/classrooms', classroomsRouter);
+app.route('/api/player', playerRouter); // S 端轮询通道(边缘模式;WS 模式不使用)
+app.route('/api/admin', adminRouter);
 
 // 健康检查
-app.get('/api/health', (_req, res) => {
-    res.json({ok: true});
-});
+app.get('/api/health', (c) => c.json({ok: true}));
 
 if (config.devMode) {
-    // 开发模式:页面导航重定向到 Vite dev server,避免访问到 public/ 中的构建产物
-    // 仅拦截 HTML 导航;静态资源与 API 不受影响(资源实际由 Vite 提供)
-    app.get(/^\/(?!api(?:\/|$)|ws(?:\/|$)).*/, (req, res, next) => {
-        if (/\.[a-z0-9]+$/i.test(req.path) || !req.accepts('html')) return next();
-        res.redirect(302, config.clientDevUrl + req.originalUrl);
+    // 开发模式:页面导航重定向到 Vite dev server,避免访问到 public/ 中的构建产物。
+    // 仅拦截 HTML 导航;静态资源与 API 不受影响(资源实际由 Vite 提供)。
+    //
+    // Hono 的路径只支持字符串与通配符,不支持正则 —— 所以用通配中间件 + 内部判断,
+    // 而不是原先 Express 的 app.get(/^\/(?!api|ws).*/)。
+    app.use('*', async (c, next) => {
+        const path = c.req.path;
+        if (path.startsWith('/api') || path.startsWith('/ws')) return next();
+        if (/\.[a-z0-9]+$/i.test(path)) return next();
+        if (!c.req.header('accept')?.includes('text/html')) return next();
+        const search = new URL(c.req.url).search;
+        return c.redirect(config.clientDevUrl + path + search, 302);
     });
 } else {
-    // 静态托管(C 端构建产物 + 电教后台,由 client 构建输出到 public/)
-    app.use(express.static('public'));
+    // 静态托管(C 端构建产物 + 电教后台,由 client 构建输出到 public/);
+    // 文件不存在时 serveStatic 会自动让行,交给下面的 notFound
+    app.use('*', serveStatic({root: './public'}));
 
     // /admin 显式路由(电教后台入口)
-    app.get('/admin', (_req, res) => {
-        res.sendFile('public/admin.html', {root: process.cwd()});
-    });
-
-    // C 端 SPA fallback(其余非 API 路径回 index.html)
-    app.get('*', (req, res, next) => {
-        if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
-        res.sendFile('public/index.html', {root: process.cwd()});
-    });
+    app.get('/admin', serveStatic({root: './public', path: 'admin.html'}));
 }
 
-app.use(errorHandler);
+/**
+ * 兜底路由。
+ *
+ * 关键点:/api 与 /ws 下的未匹配路径必须保持 404,不能被 SPA 回退吞掉 ——
+ * 否则前端调错接口时会拿到一份 HTML,再当作 JSON 解析,报出难以定位的错误。
+ * (原 Express 版本的 fallback 里有这个判断,迁移时不能丢。)
+ */
+app.notFound((c) => {
+    const path = c.req.path;
+    if (path.startsWith('/api') || path.startsWith('/ws') || config.devMode) {
+        return c.json({error: '接口不存在'}, 404);
+    }
+    return c.html(indexHtml());
+});
 
-const server = createServer(app);
+app.onError(errorHandler);
+
+// index.html 只在首次访问时读一次:SPA 回退是高频路径,不宜每次读盘
+let cachedIndexHtml: string | null = null;
+
+function indexHtml(): string {
+    if (cachedIndexHtml === null) {
+        cachedIndexHtml = readFileSync(join(process.cwd(), 'public', 'index.html'), 'utf8');
+    }
+    return cachedIndexHtml;
+}
+
+// @hono/node-server 返回底层 http.Server,WebSocket 的 upgrade 监听仍可挂在上面。
+// 返回类型声明是 ServerType = http.Server | Http2Server 的联合;默认配置下就是
+// http.Server,而 ws 的 noServer 模式只需要能挂 'upgrade' 监听,故断言为 http.Server。
+const server = serve({
+    fetch: app.fetch,
+    port: config.port,
+    hostname: config.ip,
+}) as unknown as Server;
+
 // 边缘平台是请求级执行环境,无法持有长连接:RUNTIME=serverless 时不启用 WebSocket,
 // S 端改走 GET /api/player/sync 轮询。两种模式共用同一套 REST 接口、状态机与数据访问代码。
 const wss = config.runtime === 'server' ? attachWebSocket(server) : null;
@@ -150,13 +185,11 @@ async function start(): Promise<void> {
         }, 60 * 60_000);
     }
 
-    server.listen(config.port, config.ip, () => {
-        console.log(`[server] 教室呼叫系统服务器已启动: http://127.0.0.1:${config.port}`);
-        if (config.devMode) {
-            console.log(`[server] 开发模式:前端由 Vite 提供(${config.clientDevUrl}),页面请求将自动跳转`);
-        }
-        console.log(`[server] 历史保留 ${HISTORY_RETENTION_DAYS} 天`);
-    });
+    console.log(`[server] 教室呼叫系统服务器已启动: http://127.0.0.1:${config.port}`);
+    if (config.devMode) {
+        console.log(`[server] 开发模式:前端由 Vite 提供(${config.clientDevUrl}),页面请求将自动跳转`);
+    }
+    console.log(`[server] 历史保留 ${HISTORY_RETENTION_DAYS} 天`);
 }
 
 start().catch((err) => {

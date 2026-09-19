@@ -82,11 +82,13 @@ function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
     return diff === 0;
 }
 
-function toHex(bytes: Uint8Array): string {
+/** 字节转小写 hex(admin token 的签名编码也要用,故导出) */
+export function toHex(bytes: Uint8Array): string {
     return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function fromHex(hex: string): Uint8Array | null {
+/** hex 转字节;非法输入返回 null(调用方据此判定签名格式错误,而非抛错) */
+export function fromHex(hex: string): Uint8Array | null {
     if (hex.length === 0 || hex.length % 2 !== 0 || !/^[0-9a-f]+$/i.test(hex)) return null;
     const out = new Uint8Array(hex.length / 2);
     for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);

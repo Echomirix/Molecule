@@ -1,7 +1,7 @@
-import type {NextFunction, Request, Response} from 'express';
+import type {Context, MiddlewareHandler} from 'hono';
+import type {ContentfulStatusCode} from 'hono/utils/http-status';
 import {pool} from './db.js';
-// ---- 无状态 admin_token(签名 + 过期时间,登录时签发) ----
-import {createHmac, timingSafeEqual} from 'node:crypto';
+import {fromHex, toHex} from './crypto.js';
 
 export class HttpError extends Error {
     status: number;
@@ -12,44 +12,62 @@ export class HttpError extends Error {
     }
 }
 
-/** 从 Authorization: Bearer <token> 提取 token,缺失返回 null */
-export function bearerToken(req: Request): string | null {
-    const header = req.headers.authorization;
+/** 请求级数据(经 c.set / c.get 传递,替代 Express 往 req 上挂属性) */
+export interface TeacherInfo {
+    teacherId: string;
+    teacherName: string;
+}
+
+export interface AdminInfo {
+    adminId: string;
+    username: string;
+}
+
+export type AppEnv = {
+    Variables: {
+        teacher: TeacherInfo;
+        admin: AdminInfo;
+    };
+};
+
+/**
+ * 从 Authorization 头的值里取出 Bearer token;缺失或格式不对返回 null。
+ * 拆成纯函数是为了可单测 —— 不必构造 Context。
+ */
+export function parseBearer(header: string | undefined): string | null {
     if (!header) return null;
     const m = /^Bearer\s+(.+)$/i.exec(header);
-    return m ? m[1].trim() : null;
+    return m ? m[1]!.trim() : null;
 }
 
-/** teacher_token 鉴权中间件:校验 token 有效 + 教师未禁用,注入 req.teacher */
-export async function requireTeacher(req: Request, _res: Response, next: NextFunction): Promise<void> {
-    try {
-        const token = bearerToken(req);
-        if (!token) throw new HttpError(401, '未认证');
-        const {rows} = await pool.query(
-            `SELECT t.id, t.name, t.disabled
-             FROM teacher_tokens tk
-                      JOIN teachers t ON t.id = tk.teacher_id
-             WHERE tk.token = $1`,
-            [token],
-        );
-        if (rows.length === 0) throw new HttpError(401, '会话无效');
-        const t = rows[0];
-        if (t.disabled) throw new HttpError(401, '账号已停用');
-        // 更新 last_used_at(异步,不阻塞)。
-        // 时间由应用层传入而非 SQL 里的 now():D1/SQLite 没有 now() 函数,
-        // 统一参数化之后同一条语句在两种运行时都能跑(约定见 db.ts 顶部)。
-        pool.query('UPDATE teacher_tokens SET last_used_at = $2 WHERE token = $1', [token, new Date()]).catch(() => {
-        });
-        req.teacher = {teacherId: t.id, teacherName: t.name};
-        next();
-    } catch (err) {
-        next(err);
-    }
+export function bearerToken(c: Context): string | null {
+    return parseBearer(c.req.header('authorization'));
 }
+
+/** teacher_token 鉴权:校验 token 有效 + 教师未禁用,写入 c.get('teacher') */
+export const requireTeacher: MiddlewareHandler<AppEnv> = async (c, next) => {
+    const token = bearerToken(c);
+    if (!token) throw new HttpError(401, '未认证');
+    const {rows} = await pool.query(
+        `SELECT t.id, t.name, t.disabled
+         FROM teacher_tokens tk
+                  JOIN teachers t ON t.id = tk.teacher_id
+         WHERE tk.token = $1`,
+        [token],
+    );
+    if (rows.length === 0) throw new HttpError(401, '会话无效');
+    const t = rows[0];
+    if (t.disabled) throw new HttpError(401, '账号已停用');
+    // 更新 last_used_at(异步,不阻塞)
+    pool.query('UPDATE teacher_tokens SET last_used_at = $2 WHERE token = $1', [token, new Date()]).catch(() => {
+    });
+    c.set('teacher', {teacherId: t.id, teacherName: t.name});
+    await next();
+};
 
 /** 校验当前教师对目标 classid 有授权,否则 403 */
-export async function requireClassroomAccess(req: Request, classid: string): Promise<void> {
-    const teacherId = req.teacher!.teacherId;
+export async function requireClassroomAccess(c: Context<AppEnv>, classid: string): Promise<void> {
+    const teacherId = c.get('teacher').teacherId;
     const {rows} = await pool.query(
         `SELECT 1
          FROM teacher_classroom
@@ -60,59 +78,97 @@ export async function requireClassroomAccess(req: Request, classid: string): Pro
     if (rows.length === 0) throw new HttpError(403, '无该教室权限');
 }
 
-/** admin_token 鉴权:方案 §9 采用会话式 admin_token 存 sessionStorage。此处用无状态签名 token 简化,
- *  登录时签发,中间件校验。见 admin.ts 的签发/校验实现。 */
-export async function requireAdmin(req: Request, _res: Response, next: NextFunction): Promise<void> {
-    try {
-        const token = bearerToken(req);
-        if (!token) throw new HttpError(401, '未认证');
-        const payload = verifyAdminToken(token);
-        if (!payload) throw new HttpError(401, '会话无效或已过期');
-        // 校验管理员仍存在且未被删除
-        const {rows} = await pool.query('SELECT id, username FROM admins WHERE id = $1', [payload.adminId]);
-        if (rows.length === 0) throw new HttpError(401, '账号不存在');
-        req.admin = {adminId: rows[0].id, username: rows[0].username};
-        next();
-    } catch (err) {
-        next(err);
-    }
-}
+// ---- 无状态 admin_token(签名 + 过期时间,登录时签发) ----
 
 const ADMIN_SECRET = process.env.ADMIN_TOKEN_SECRET ?? 'call-system-dev-secret';
 const ADMIN_TTL_MS = 12 * 60 * 60_000; // 12 小时
 
-interface AdminTokenPayload {
+export interface AdminTokenPayload {
     adminId: string;
     exp: number;
 }
 
-export function signAdminToken(adminId: string): string {
+/**
+ * HMAC 密钥。用 Web Crypto 而非 node:crypto 的 createHmac —— 后者在 Workers 里不存在。
+ *
+ * subtle.sign / subtle.verify 由原生代码实现:一是不计入 JS 侧 CPU(免费版 10ms 的额度
+ * 不会被签名运算吃掉),二是 verify 本身就是常数时间的签名比对,不需要手写比较。
+ */
+async function hmacKey(): Promise<CryptoKey> {
+    return crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(ADMIN_SECRET),
+        {name: 'HMAC', hash: 'SHA-256'},
+        false,
+        ['sign', 'verify'],
+    );
+}
+
+export async function signAdminToken(adminId: string): Promise<string> {
     const exp = Date.now() + ADMIN_TTL_MS;
     const body = `${adminId}.${exp}`;
-    const sig = createHmac('sha256', ADMIN_SECRET).update(body).digest('hex');
-    return `${body}.${sig}`;
+    const key = await hmacKey();
+    const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
+    return `${body}.${toHex(new Uint8Array(sig))}`;
 }
 
-export function verifyAdminToken(token: string): AdminTokenPayload | null {
+export async function verifyAdminToken(token: string): Promise<AdminTokenPayload | null> {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
-    const [adminId, expStr, sig] = parts;
+    const [adminId, expStr, sigHex] = parts as [string, string, string];
+
     const exp = Number(expStr);
     if (!Number.isFinite(exp) || exp < Date.now()) return null;
-    const body = `${adminId}.${expStr}`;
-    const expect = createHmac('sha256', ADMIN_SECRET).update(body).digest('hex');
-    const a = Buffer.from(sig, 'hex');
-    const b = Buffer.from(expect, 'hex');
-    if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-    return {adminId, exp};
+
+    const sig = fromHex(sigHex);
+    if (!sig) return null;
+
+    const key = await hmacKey();
+    const ok = await crypto.subtle.verify(
+        'HMAC',
+        key,
+        sig as BufferSource,
+        new TextEncoder().encode(`${adminId}.${expStr}`),
+    );
+    return ok ? {adminId, exp} : null;
 }
 
-/** 统一错误处理中间件 */
-export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
+/** admin_token 鉴权:校验签名与过期时间,并确认管理员仍存在 */
+export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
+    const token = bearerToken(c);
+    if (!token) throw new HttpError(401, '未认证');
+    const payload = await verifyAdminToken(token);
+    if (!payload) throw new HttpError(401, '会话无效或已过期');
+    const {rows} = await pool.query('SELECT id, username FROM admins WHERE id = $1', [payload.adminId]);
+    if (rows.length === 0) throw new HttpError(401, '账号不存在');
+    c.set('admin', {adminId: rows[0].id, username: rows[0].username});
+    await next();
+};
+
+/**
+ * 客户端 IP(审计日志用)。
+ *
+ * Hono 本身不提供客户端地址,而 Express 的 req.ip 是 Node 专有。改为读头:
+ * 边缘平台给 cf-connecting-ip,反向代理给 x-forwarded-for / x-real-ip。
+ * 直连且没有代理头时返回 null —— 总比记录一个错误的地址好。
+ */
+export function clientIp(c: Context): string | null {
+    const direct = c.req.header('cf-connecting-ip') ?? c.req.header('x-real-ip');
+    if (direct) return direct;
+    const forwarded = c.req.header('x-forwarded-for');
+    return forwarded ? (forwarded.split(',')[0]?.trim() || null) : null;
+}
+
+/**
+ * 统一错误处理(app.onError)。
+ *
+ * Hono 的 handler 抛出的异常都会汇聚到这里,因此各路由里不再需要
+ * try/catch + next(err) 这套样板,直接 throw 即可。
+ */
+export function errorHandler(err: Error, c: Context): Response {
     if (err instanceof HttpError) {
-        res.status(err.status).json({error: err.message});
-        return;
+        return c.json({error: err.message}, err.status as ContentfulStatusCode);
     }
     console.error('[error] 未处理异常:', err);
-    res.status(500).json({error: '服务器内部错误'});
+    return c.json({error: '服务器内部错误'}, 500);
 }

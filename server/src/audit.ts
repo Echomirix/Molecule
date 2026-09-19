@@ -7,7 +7,8 @@ export async function auditLog(params: {
     targetType?: string;
     targetId?: string;
     detail?: Record<string, unknown>;
-    ip?: string;
+    /** 客户端 IP;取不到时为 null(middleware 的 clientIp 在无代理头时返回 null) */
+    ip?: string | null;
 }): Promise<void> {
     try {
         await pool.query(

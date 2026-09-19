@@ -5,7 +5,18 @@
  * 而前者在 Node 18+ 与 Workers 上都是标准全局对象。因此两端共用同一份实现,无需注入。
  */
 
-const PBKDF2_ITERATIONS = 210_000;
+/**
+ * PBKDF2 迭代次数。
+ *
+ * 取 100,000 而不是 OWASP 当前推荐的更高值,是被运行环境约束的:
+ * Cloudflare Workers 对单次请求的 CPU 预算有限,高迭代数的 PBKDF2 会把预算吃穿,
+ * 导致"首次创建管理员"这类操作直接失败 —— 现象就是部署成功、迁移也应用了,
+ * 但表里始终没有账号。
+ *
+ * 迭代次数写在哈希串里(pbkdf2$<迭代次数>$...),校验时按存储值计算,
+ * 所以将来调整这个常量不会让已有密码失效。
+ */
+const PBKDF2_ITERATIONS = 100_000;
 const PBKDF2_HASH = 'SHA-256';
 const SALT_BYTES = 16;
 const KEY_BITS = 256;

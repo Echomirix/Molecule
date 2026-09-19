@@ -35,6 +35,13 @@ public interface IPlayerChannel
     /// <summary>启动。内部自行处理重连 / 重试,调用方无需关心</summary>
     Task StartAsync();
 
+    /// <summary>
+    ///     告知通道当前是否处于"待机"(例如上课中,不会有呼叫播报)。
+    ///     轮询实现会降到低频保活以减少请求;长连接实现无需处理(空实现)。
+    ///     恢复活跃时会立即拉取一次,不必等当前等待周期走完。
+    /// </summary>
+    void SetIdle(bool idle);
+
     /// <summary>上报:开始播报某条</summary>
     Task ReportPlaying(string callId);
 

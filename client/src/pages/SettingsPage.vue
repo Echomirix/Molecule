@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import {computed, onMounted, ref} from 'vue';
 import {api} from '../lib/api';
+import {getQueuePollSeconds, setQueuePollSeconds} from '../lib/prefs';
 import {clearAuth, currentClassroom, store} from '../lib/store';
 import {toast} from '../lib/toast';
 import {disconnectWs} from '../lib/ws';
@@ -167,6 +168,21 @@ async function addPreset() {
   }
 }
 
+// 队列刷新间隔(秒)。存在浏览器本地,队列页下次进入时按新值轮询。
+const pollSeconds = ref(getQueuePollSeconds());
+
+function savePoll() {
+  const n = Number(pollSeconds.value);
+  if (!Number.isFinite(n) || n <= 0) {
+    pollSeconds.value = getQueuePollSeconds();
+    toast('刷新间隔需要是大于 0 的数字', 'error');
+    return;
+  }
+  const ms = setQueuePollSeconds(n);
+  pollSeconds.value = Math.round(ms / 1000); // 回填钳制后的值(如超出范围)
+  toast(`队列刷新间隔已设为 ${pollSeconds.value} 秒`, 'success');
+}
+
 // 退出(取消本机绑定)
 function logout() {
   // 先把吊销请求发出去(token 此刻还在,api 会在返回 Promise 前同步发起 fetch),
@@ -251,6 +267,20 @@ function logout() {
     <div v-if="reasonPresets.length || locationPresets.length" class="preset-area">
       <div v-if="reasonPresets.length" class="preset-line caption">原因:{{ reasonPresets.join('、') }}</div>
       <div v-if="locationPresets.length" class="preset-line caption">地点:{{ locationPresets.join('、') }}</div>
+    </div>
+
+    <!-- 队列刷新 -->
+    <div class="section-label">队列刷新</div>
+    <div class="group" style="margin: 0 16px">
+      <div class="row">
+        <i class="fa-solid fa-rotate" style="color: var(--blue)"/>
+        <div style="flex: 1">
+          <div class="row-title">刷新间隔</div>
+          <div class="caption">秒(1-120)。队列页的兜底轮询,实时更新仍走推送</div>
+        </div>
+        <input v-model.number="pollSeconds" class="field poll-input" max="120" min="1"
+               type="number" @change="savePoll"/>
+      </div>
     </div>
 
     <!-- 退出 -->
@@ -393,5 +423,10 @@ function logout() {
   margin-top: 12px;
   font-size: 14px;
   color: var(--text-secondary);
+}
+
+.poll-input {
+  width: 76px;
+  text-align: center;
 }
 </style>

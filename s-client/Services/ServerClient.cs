@@ -224,4 +224,13 @@ public class ServerClient : IPlayerChannel
         Stop();
         _ = StartAsync();
     }
+
+    /// <summary>
+    ///     长连接没有"待机降频"的必要:连接已经建立,保持空闲不产生额外请求,
+    ///     而且随时可能收到推送(上课期间的呼叫会先入队,课间立即播报)。故忽略。
+    /// </summary>
+    public void SetIdle(bool idle)
+    {
+        // 有意为空
+    }
 }

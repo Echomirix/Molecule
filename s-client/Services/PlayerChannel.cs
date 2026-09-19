@@ -64,6 +64,8 @@ public class PlayerChannel : IPlayerChannel
 
     public Task ReportPlayed(string callId) => _inner.ReportPlayed(callId);
 
+    public void SetIdle(bool idle) => _inner.SetIdle(idle);
+
     public void Stop() => _inner.Stop();
 
     public void Restart() => _inner.Restart();

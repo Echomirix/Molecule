@@ -24,10 +24,16 @@ public class PollingChannel : IPlayerChannel
     private HttpClient _http = CreateHttp();
     private CancellationTokenSource? _cts;
 
+    /// <summary>当前等待周期的取消源:SetIdle(false) 时打断等待,立即进入下一轮</summary>
+    private CancellationTokenSource? _delayCts;
+
     /// <summary>上次成功拉取的服务器时间,用于只取增量的撤销记录</summary>
     private DateTime? _since;
 
     private bool _connected;
+
+    /// <summary>待机中(上课):不拉数据,只低频保活</summary>
+    private volatile bool _idle;
 
     public PollingChannel(AppSettings settings)
     {
@@ -59,17 +65,52 @@ public class PollingChannel : IPlayerChannel
     {
         while (!token.IsCancellationRequested)
         {
-            SetConnected(await PollOnceAsync(token));
+            if (_idle)
+            {
+                // 待机:不拉数据(上课期间不会有呼叫播报),只刷新在线时间
+                await KeepAliveAsync(token);
+            }
+            else
+            {
+                SetConnected(await PollOnceAsync(token));
+            }
 
-            var seconds = _settings.PollIntervalSafe;
-            try
-            {
-                await Task.Delay(TimeSpan.FromSeconds(seconds), token);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
+            var seconds = _idle ? _settings.IdlePollIntervalSafe : _settings.PollIntervalSafe;
+            if (!await WaitAsync(TimeSpan.FromSeconds(seconds), token)) return;
+        }
+    }
+
+    /// <summary>待机期间的保活:只为刷新服务端的 last_seen_at,不做任何查询</summary>
+    private async Task KeepAliveAsync(CancellationToken token)
+    {
+        try
+        {
+            using var res = await _http.GetAsync(
+                $"{_settings.EdgeBaseUrl}/api/player/ping?classid={Uri.EscapeDataString(_settings.Classid)}", token);
+        }
+        catch
+        {
+            /* 保活失败无需处理,下一轮继续 */
+        }
+    }
+
+    /// <summary>
+    ///     可被 <see cref="SetIdle" /> 打断的等待(下课时要立刻恢复拉取,不能干等一个待机周期)。
+    ///     返回 false 表示通道已整体取消,循环应当退出。
+    /// </summary>
+    private async Task<bool> WaitAsync(TimeSpan delay, CancellationToken token)
+    {
+        _delayCts?.Dispose();
+        _delayCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+        try
+        {
+            await Task.Delay(delay, _delayCts.Token);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            // token 取消 = 通道停止;仅 _delayCts 取消 = 被唤醒,立即进入下一轮
+            return !token.IsCancellationRequested;
         }
     }
 
@@ -157,11 +198,25 @@ public class PollingChannel : IPlayerChannel
         }
     }
 
+    public void SetIdle(bool idle)
+    {
+        if (_idle == idle) return;
+        _idle = idle;
+
+        // 恢复活跃(下课了)时立刻拉一次,不必等当前待机周期走完。
+        // 注意"下课"是本机 IPC 事件感知的,不依赖轮询,所以恢复是即时的。
+        if (!idle) _delayCts?.Cancel();
+    }
+
     public void Stop()
     {
         _cts?.Cancel();
         _cts?.Dispose();
         _cts = null;
+
+        _delayCts?.Cancel();
+        _delayCts?.Dispose();
+        _delayCts = null;
 
         _http.Dispose();
         _http = CreateHttp(); // Restart 会紧接着复用本实例,这里补一个新的

@@ -24,11 +24,18 @@
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <TextBlock Text="轮询间隔" FontSize="13" VerticalAlignment="Center" Width="64" />
                     <NumericUpDown x:Name="PollIntervalBox" Width="140"
-                                   Minimum="3" Maximum="300" Increment="1" FormatString="0" />
+                                   Minimum="2" Maximum="3600" Increment="1" FormatString="0" />
+                    <TextBlock Text="秒" FontSize="13" VerticalAlignment="Center" />
+                </StackPanel>
+                <CheckBox x:Name="PollOnlyBreakingBox" Content="仅课间轮询(上课时低频保活)" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="保活间隔" FontSize="13" VerticalAlignment="Center" Width="64" />
+                    <NumericUpDown x:Name="IdlePollBox" Width="140"
+                                   Minimum="30" Maximum="3600" Increment="10" FormatString="0" />
                     <TextBlock Text="秒" FontSize="13" VerticalAlignment="Center" />
                 </StackPanel>
                 <TextBlock FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap"
-                           Text="边缘 / Serverless 部署无法维持 WebSocket 长连接,勾选后改用 HTTP 轮询。呼叫到达与撤销生效的延迟最长等于该间隔,间隔越短请求越频繁。" />
+                           Text="边缘 / Serverless 部署无法维持 WebSocket 长连接,勾选后改用 HTTP 轮询。呼叫到达与撤销生效的延迟最长等于轮询间隔。勾选「仅课间轮询」后,上课期间不再拉取数据,只按保活间隔刷新在线状态 —— 呼叫只在课间播报,这样能省掉绝大部分请求。" />
             </StackPanel>
 
             <!-- 播放屏幕 -->
@@ -101,6 +108,12 @@
             <Button x:Name="SaveButton" Content="保存" FontSize="16" FontWeight="SemiBold"
                     Background="#0A84FF" Foreground="White" CornerRadius="12"
                     Click="OnSaveClicked" />
+
+            <!-- 配置文件实际位置:优先在程序目录,不可写时回退到 %AppData% -->
+            <StackPanel Spacing="2">
+                <TextBlock Text="配置文件" FontSize="12" Foreground="#8E8E93" />
+                <TextBlock x:Name="ConfigPathText" FontSize="11" Foreground="#8E8E93" TextWrapping="Wrap" />
+            </StackPanel>
 
             <TextBlock x:Name="HintText" FontSize="13" Foreground="#34C759" TextWrapping="Wrap" />
         </StackPanel>

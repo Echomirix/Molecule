@@ -58,6 +58,24 @@ playerRouter.get('/sync', async (req, res, next) => {
 });
 
 /**
+ * GET /api/player/ping?classid= — 极轻量保活
+ *
+ * 用途:S 端在"待机"期间(如上课中,见设置里的"仅课间轮询")不拉取任何数据,
+ * 但仍需定期刷新在线时间 —— 否则教师端会把这个教室显示成"离线",而它其实只是待机。
+ * 不做任何查询,只更新 last_seen_at。
+ */
+playerRouter.get('/ping', async (req, res, next) => {
+    try {
+        const classid = String(req.query.classid ?? '');
+        if (!UUID_RE.test(classid)) throw new HttpError(400, 'classid 必须是 UUID');
+        await touchClassroom(classid);
+        res.json({ok: true});
+    } catch (err) {
+        next(err);
+    }
+});
+
+/**
  * POST /api/player/report — S 端上报播放状态(轮询模式)
  * body: { classid, call_id, event: 'playing' | 'played' }
  *

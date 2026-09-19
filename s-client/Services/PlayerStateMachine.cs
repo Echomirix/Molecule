@@ -177,6 +177,8 @@ public class PlayerStateMachine
     /// </summary>
     private void SyncWithIpc()
     {
+        UpdateChannelIdle();
+
         if (!_ipc.IsConnected) return;
 
         if (_ipc.IsOnClass)
@@ -433,11 +435,27 @@ public class PlayerStateMachine
         return removed;
     }
 
+    /// <summary>
+    ///     把"是否待机"告知通道(只有轮询实现关心)。
+    ///     判据是**播放阶段**而不是课表状态:阶段直接反映"此刻会不会播报",
+    ///     也自动覆盖了手动确认、远程确认等绕过课表的路径。
+    ///     无 ClassIsland(手动模式)时阶段不会进入课间,必须保持正常轮询,否则收不到呼叫。
+    ///     本方法幂等,IPC 每秒轮询会反复调用。
+    /// </summary>
+    private void UpdateChannelIdle()
+    {
+        var idle = (App.Settings?.PollOnlyWhenBreaking ?? false)
+                   && _ipc.IsConnected
+                   && Phase == PlayerPhase.InClass;
+        _server.SetIdle(idle);
+    }
+
     private void SetPhase(PlayerPhase phase)
     {
         if (Phase == phase) return;
         Phase = phase;
         OnPhaseChanged?.Invoke(phase);
+        UpdateChannelIdle(); // 阶段变化即刷新待机状态(下课立刻恢复拉取)
     }
 
     private void SetStatus(string text)

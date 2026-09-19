@@ -22,6 +22,9 @@ public partial class SettingsWindow : Window
         ServerUrlBox.Text = App.Settings.ServerUrl;
         EdgeModeBox.IsChecked = App.Settings.EdgeMode;
         PollIntervalBox.Value = App.Settings.PollIntervalSafe;
+        PollOnlyBreakingBox.IsChecked = App.Settings.PollOnlyWhenBreaking;
+        IdlePollBox.Value = App.Settings.IdlePollIntervalSafe;
+        ConfigPathText.Text = AppSettings.CurrentFilePath;
         ScreenModeBox.SelectedIndex = Math.Clamp(App.Settings.ScreenMode, 0, 2);
         BufferBox.IsChecked = App.Settings.BufferEnabled;
         RepeatCountBox.Value = App.Settings.RepeatCountSafe;
@@ -94,6 +97,7 @@ public partial class SettingsWindow : Window
         var repeatCount = ReadNumber(RepeatCountBox);
         var repeatInterval = ReadNumber(RepeatIntervalBox);
         var pollInterval = ReadNumber(PollIntervalBox);
+        var idlePollInterval = ReadNumber(IdlePollBox);
 
         // 结束编辑态:合法值会提交到 Value,非法值回退显示
         FocusManager?.ClearFocus();
@@ -126,6 +130,9 @@ public partial class SettingsWindow : Window
         App.Settings.ServerUrl = url;
         App.Settings.EdgeMode = edgeMode;
         App.Settings.PollIntervalSeconds = (int)(pollInterval ?? 30m);
+        // 这两项由状态机每次判定时读取,保存即生效,无需重建通道
+        App.Settings.PollOnlyWhenBreaking = PollOnlyBreakingBox.IsChecked == true;
+        App.Settings.IdlePollIntervalSeconds = (int)(idlePollInterval ?? 300m);
         App.Settings.ScreenMode = ScreenModeBox.SelectedIndex >= 0 ? ScreenModeBox.SelectedIndex : 0;
         App.Settings.BufferEnabled = BufferBox.IsChecked == true;
         App.Settings.AudioRepeatCount = (int)(repeatCount ?? 1m);

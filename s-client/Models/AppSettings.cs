@@ -49,9 +49,28 @@ public class AppSettings
     /// </summary>
     public int PollIntervalSeconds { get; set; } = 30;
 
-    /// <summary>钳制后的轮询间隔(3-300 秒)</summary>
+    /// <summary>钳制后的轮询间隔(2-3600 秒)</summary>
     [JsonIgnore]
-    public int PollIntervalSafe => Math.Clamp(PollIntervalSeconds, 3, 300);
+    public int PollIntervalSafe => Math.Clamp(PollIntervalSeconds, 2, 3600);
+
+    /// <summary>
+    ///     仅课间轮询:检测到 ClassIsland 已经下课才开始拉取,上课期间只做低频保活。
+    ///
+    ///     依据是播报本身只在课间/放学发生 —— 上课时拉取毫无意义,却占了绝大多数请求量。
+    ///     注意"下课"由本机 IPC 事件立刻感知,不依赖轮询,所以恢复是即时的。
+    ///     未连接 ClassIsland(纯手动模式)时必须保持正常轮询,否则永远收不到呼叫。
+    /// </summary>
+    public bool PollOnlyWhenBreaking { get; set; }
+
+    /// <summary>
+    ///     上课(待机)期间的保活间隔(秒)。不为 0 是为了让服务端仍把本机视为在线 ——
+    ///     否则教师在界面上会看到教室"离线",而实际上只是待机。
+    /// </summary>
+    public int IdlePollIntervalSeconds { get; set; } = 300;
+
+    /// <summary>钳制后的待机间隔(30-3600 秒)</summary>
+    [JsonIgnore]
+    public int IdlePollIntervalSafe => Math.Clamp(IdlePollIntervalSeconds, 30, 3600);
 
     /// <summary>
     ///     边缘模式使用的 HTTP 基地址,由 <see cref="ServerUrl" /> 推导。
@@ -86,7 +105,8 @@ public class AppSettings
     /// <summary>是否需要弹出首次配置引导:仅首次启动(保存过之后不再自动弹出)</summary>
     public bool NeedsSetup => !SetupCompleted;
 
-    private static string FilePath
+    /// <summary>旧版本使用的配置路径(升级时用于迁移,之后不再写入)</summary>
+    private static string LegacyFilePath
     {
         get
         {
@@ -96,6 +116,46 @@ public class AppSettings
             return Path.Combine(dir, "settings.json");
         }
     }
+
+    private static string? _resolvedPath;
+
+    /// <summary>
+    ///     配置文件路径:优先放在**程序所在目录**(便携、现场可直接改),
+    ///     该目录不可写时(例如装在 Program Files)回退到 %AppData%\ClassCallDisplay。
+    ///     结果缓存 —— 进程生命周期内不会变,不必每次读写都探测磁盘权限。
+    /// </summary>
+    private static string FilePath => _resolvedPath ??= ResolveFilePath();
+
+    private static string ResolveFilePath()
+    {
+        var exeDir = Path.GetDirectoryName(Environment.ProcessPath ?? "");
+        if (!string.IsNullOrEmpty(exeDir))
+        {
+            var local = Path.Combine(exeDir, "settings.json");
+            if (CanWriteTo(exeDir)) return local;
+        }
+
+        return LegacyFilePath;
+    }
+
+    /// <summary>用"建一个临时文件再删掉"来判断目录是否可写(比检查 ACL 更可靠)</summary>
+    private static bool CanWriteTo(string dir)
+    {
+        try
+        {
+            var probe = Path.Combine(dir, $".write-probe-{Guid.NewGuid():N}");
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>配置是否存放在程序目录(供设置窗口提示实际路径)</summary>
+    public static string CurrentFilePath => FilePath;
 
     /// <summary>是否为非本机的服务器地址</summary>
     private static bool IsRemoteUrl(string url)
@@ -107,11 +167,14 @@ public class AppSettings
 
     public static AppSettings Load()
     {
+        var path = FilePath;
+        MigrateLegacyIfNeeded(path);
+
         try
         {
-            if (File.Exists(FilePath))
+            if (File.Exists(path))
             {
-                var json = File.ReadAllText(FilePath);
+                var json = File.ReadAllText(path);
                 var s = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
                 // 兼容旧配置:已经填过非默认服务器地址的,视为完成过首次配置,不再重复弹窗
                 if (!s.SetupCompleted && IsRemoteUrl(s.ServerUrl)) s.SetupCompleted = true;
@@ -124,6 +187,24 @@ public class AppSettings
         }
 
         return new AppSettings();
+    }
+
+    /// <summary>
+    ///     配置位置从 %AppData% 改到程序目录后,首次运行时把旧配置复制过来,
+    ///     避免升级后看起来"配置丢了"。旧文件保留不删,出问题还能回退。
+    /// </summary>
+    private static void MigrateLegacyIfNeeded(string path)
+    {
+        try
+        {
+            var legacy = LegacyFilePath;
+            if (path == legacy || File.Exists(path) || !File.Exists(legacy)) return;
+            File.Copy(legacy, path);
+        }
+        catch
+        {
+            /* 迁移失败不致命:继续用默认配置,用户重填即可 */
+        }
     }
 
     public void Save()

@@ -1,6 +1,7 @@
 <script lang="ts" setup>
 import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {api} from '../lib/api';
+import {getQueuePollMs} from '../lib/prefs';
 import {currentClassroom, store} from '../lib/store';
 import {toast} from '../lib/toast';
 import {connectWs, onWsMessage} from '../lib/ws';
@@ -61,7 +62,8 @@ const off = onWsMessage((msg) => {
   if (msg.type === 'queue.updated') load();
 });
 
-// 兜底轮询:WebSocket 推送在断线重连/弱网期间可能丢失,定时重查保证队列状态不会卡住
+// 兜底轮询:WebSocket 推送在断线重连/弱网期间可能丢失,定时重查保证队列状态不会卡住。
+// 间隔可在「设置 → 队列刷新」里调整(存浏览器本地,下次进入本页生效)。
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 onMounted(() => {
@@ -69,7 +71,7 @@ onMounted(() => {
   connectWs();
   pollTimer = setInterval(() => {
     if (!document.hidden) load(true);
-  }, 5000);
+  }, getQueuePollMs());
 });
 onBeforeUnmount(() => {
   off();

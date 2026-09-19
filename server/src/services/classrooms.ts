@@ -34,6 +34,19 @@ export async function ensureClassroom(classid: string): Promise<void> {
     );
 }
 
+/**
+ * 按编号取教室基本信息,不存在返回 null。
+ * 与 getClassroomStatus 的区别:不带在线判定(少一次查询),
+ * 供"先校验存在性再操作"的场景使用(如扫码绑定)。
+ */
+export async function getClassroom(classid: string): Promise<{ classid: string; name: string } | null> {
+    const {rows} = await pool.query(`SELECT classid, name
+                                     FROM classrooms
+                                     WHERE classid = $1`, [classid]);
+    if (rows.length === 0) return null;
+    return {classid: rows[0].classid, name: rows[0].name};
+}
+
 export async function getClassroomStatus(classid: string): Promise<ClassroomStatus> {
     const {rows} = await pool.query(`SELECT classid, name
                                      FROM classrooms

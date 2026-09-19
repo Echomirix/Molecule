@@ -2,10 +2,12 @@
 import {computed, onMounted, ref} from 'vue';
 import {api} from '../lib/api';
 import {getQueuePollSeconds, setQueuePollSeconds} from '../lib/prefs';
-import {clearAuth, currentClassroom, store} from '../lib/store';
+import type {TeacherInfo} from '../lib/store';
+import {clearAuth, currentClassroom, setCurrentClassid, setTeacher, store} from '../lib/store';
 import {toast} from '../lib/toast';
 import {disconnectWs} from '../lib/ws';
 import Modal from '../components/Modal.vue';
+import QrScanner from '../components/QrScanner.vue';
 
 // 名单
 const students = ref<{ id: number; name: string }[]>([]);
@@ -31,6 +33,63 @@ function requireClassroom(): string | null {
   if (cid.value) return cid.value;
   toast('尚未授权任何教室,请联系电教管理员', 'error');
   return null;
+}
+
+// ---- 扫码添加教室 ----
+const showScan = ref(false);
+/** 查询中(扫到内容后、确认弹窗弹出前) */
+const looking = ref(false);
+/** 绑定中(确认弹窗里点了确认之后) */
+const binding = ref(false);
+/**
+ * 待确认的教室。
+ * 二维码里只有编号,名称必须回服务器查 —— 教师看到名称才能确认自己扫对了,
+ * 所以这里存的是查询结果,而不是直接拿二维码内容去绑定。
+ */
+const scanResult = ref<{ classid: string; name: string; already_bound: boolean } | null>(null);
+
+/** 扫到内容:先查教室信息,弹确认窗;真正绑定在 doBind 里 */
+async function onScanned(text: string) {
+  showScan.value = false; // 先关摄像头(释放设备),再走网络
+  const classid = text.trim();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(classid)) {
+    toast('二维码内容不是有效的教室编号', 'error');
+    return;
+  }
+
+  looking.value = true;
+  try {
+    const r = await api<{ classroom: { classid: string; name: string }; already_bound: boolean }>(
+      `/api/classrooms/lookup?classid=${classid}`, {kind: 'teacher'},
+    );
+    scanResult.value = {...r.classroom, already_bound: r.already_bound};
+  } catch (e: any) {
+    toast(e.message ?? '识别失败', 'error');
+  } finally {
+    looking.value = false;
+  }
+}
+
+/** 确认绑定:把教室加进自己的列表 */
+async function doBind() {
+  const target = scanResult.value;
+  if (!target) return;
+
+  binding.value = true;
+  try {
+    const r = await api<{ classroom: { classid: string; name: string } }>('/api/classrooms/bind', {
+      method: 'POST', body: {classid: target.classid}, kind: 'teacher',
+    });
+    // store 里的教室列表来自 /api/auth/me,重新拉一次它才会包含刚绑定的教室
+    setTeacher(await api<TeacherInfo>('/api/auth/me', {kind: 'teacher'}));
+    setCurrentClassid(r.classroom.classid); // 顺手切到刚绑定的教室
+    scanResult.value = null;
+    toast(`已绑定「${r.classroom.name || '未命名教室'}」`, 'success');
+  } catch (e: any) {
+    toast(e.message ?? '绑定失败', 'error');
+  } finally {
+    binding.value = false;
+  }
 }
 
 async function loadStudents() {
@@ -231,7 +290,36 @@ function logout() {
         </div>
         <span :class="{ on: c.classid === currentClassroom?.classid }" class="dot" style="margin-left: auto"/>
       </label>
+      <!-- 扫教室端设置页的二维码即可绑定:省去管理员在后台逐个勾选 -->
+      <button class="row" :disabled="looking || binding" @click="showScan = true">
+        <i class="fa-solid fa-qrcode" style="color: var(--blue)"/>
+        <span style="color: var(--blue)">
+          {{ looking ? '正在识别…' : '添加教室(扫教室端二维码)' }}
+        </span>
+      </button>
     </div>
+
+    <QrScanner v-if="showScan" @detected="onScanned" @close="showScan = false"/>
+
+    <!-- 二级确认:二维码里只有编号,名称是刚查出来的,让教师核对后再绑定 -->
+    <Modal :model-value="!!scanResult" title="确认添加教室" @update:model-value="scanResult = null">
+      <div v-if="scanResult" style="text-align: center; padding: 4px 0 8px">
+        <i class="fa-solid fa-chalkboard" style="color: var(--blue); font-size: 30px"/>
+        <div style="font-size: 17px; font-weight: 600; margin: 12px 0 8px">
+          {{ scanResult.name || '未命名教室' }}
+        </div>
+        <div class="caption classid" style="justify-content: center">{{ scanResult.classid }}</div>
+        <p v-if="scanResult.already_bound" class="caption" style="margin-top: 12px; color: #ff9500">
+          该教室已在你的列表中,重复绑定不会有变化
+        </p>
+      </div>
+      <template #footer>
+        <button class="btn btn-secondary" @click="scanResult = null">取消</button>
+        <button :disabled="binding" class="btn btn-primary" @click="doBind">
+          {{ binding ? '绑定中…' : '确认绑定' }}
+        </button>
+      </template>
+    </Modal>
 
     <!-- 学生名单 -->
     <div class="section-label">学生名单 · {{ students.length }} 人</div>

@@ -58,6 +58,20 @@ public partial class SettingsWindow : Window
         HintText.Text = "已复制教室编号";
     }
 
+    /// <summary>弹出「绑定教师」二维码窗口(二维码内容即本教室编号)</summary>
+    private void OnShowBindCodeClicked(object? sender, RoutedEventArgs e)
+    {
+        var classid = App.Settings.Classid;
+        if (string.IsNullOrWhiteSpace(classid) || classid == "------")
+        {
+            HintText.Foreground = new SolidColorBrush(Color.Parse("#FF3B30"));
+            HintText.Text = "尚未获取到教室编号,请先确认服务器地址并保存";
+            return;
+        }
+
+        new BindCodeWindow(classid).Show(this);
+    }
+
     /// <summary>
     ///     点击非输入区域时主动清除焦点。
     ///     Avalonia 与浏览器 / Windows 原生不同:点击不可聚焦的元素(TextBlock、面板、空白处)

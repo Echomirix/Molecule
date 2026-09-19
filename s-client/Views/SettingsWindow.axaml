@@ -108,7 +108,11 @@
                     <Button Content="复制" FontSize="12" Background="#E5E5EA" CornerRadius="8" Padding="12,6"
                             Click="OnCopyClicked" />
                 </StackPanel>
-                <TextBlock Text="此编号用于在电教后台登记教室" FontSize="12" Foreground="#8E8E93" />
+                <Button x:Name="BindCodeButton" Content="绑定教师(显示二维码)" FontSize="13"
+                        HorizontalAlignment="Stretch" Background="#E5E5EA" CornerRadius="8" Padding="12,8"
+                        Click="OnShowBindCodeClicked" />
+                <TextBlock Text="此编号用于在电教后台登记教室;点上方按钮可让教师扫码自助添加本教室"
+                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
             </StackPanel>
 
             <!-- 保存 -->

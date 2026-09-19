@@ -28,7 +28,7 @@ binding = "ASSETS"
 binding = "DB"
 database_name = "class-call"
 # 执行 `npx wrangler d1 create class-call` 后,把返回的 database_id 填到这里
-database_id = "replace-with-real-d1-id"
+database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 
 # 定时任务:替代常驻进程里的 setInterval。

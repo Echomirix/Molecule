@@ -15,6 +15,7 @@
     "verify:d1": "node server/scripts/verify-d1.mjs",
     "verify:bundle": "node server/scripts/check-worker-bundle.mjs",
     "verify:sql": "node server/scripts/verify-sql.mjs",
+    "admin:sql": "npm --prefix server run admin:sql --",
     "dev": "node server/scripts/dev.mjs",
     "start": "npm --prefix server start",
     "deploy:worker": "npm --prefix server run deploy:worker",

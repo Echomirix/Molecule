@@ -11,6 +11,7 @@
     "test": "npm run build && node dist/crypto.test.js && node dist/middleware.test.js && node dist/utils.test.js && node dist/broadcast.test.js",
     "verify:d1": "node scripts/verify-d1.mjs",
     "verify:bundle": "node scripts/check-worker-bundle.mjs",
+    "admin:sql": "node scripts/admin-sql.mjs",
     "deploy:worker": "wrangler deploy",
     "worker:tail": "wrangler tail",
     "migrate:d1": "wrangler d1 migrations apply molecule --remote",

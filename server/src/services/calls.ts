@@ -2,7 +2,8 @@ import {pool} from '../db.js';
 import {HttpError} from '../middleware.js';
 import {config, PENDING_GRACE_MS} from '../config.js';
 import type {CallKind, CallRow, CallStatus} from '../types.js';
-import {broadcastCallCancel, broadcastCallCreated, broadcastQueueUpdated} from './wsHub.js';
+// 走广播门面而非 wsHub:后者依赖 Node 专有的 ws 包,直接 import 会拖进 Workers 构建
+import {broadcastCallCancel, broadcastCallCreated, broadcastQueueUpdated} from '../broadcast.js';
 
 function rowToCall(r: any): CallRow {
     return {

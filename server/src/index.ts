@@ -16,10 +16,16 @@ import {cleanupHistory, recoverPending, recoverPlayingTimeout} from './services/
 import {cleanupPlayerCommands} from './services/playerCommands.js';
 import {hashPassword} from './crypto.js';
 import {ensureSchema} from './schema.js';
+import {setBroadcaster} from './broadcast.js';
+import {wsBroadcaster} from './services/wsHub.js';
 
 // 注入数据驱动。必须早于任何一次查询 —— 业务代码通过 db.ts 的 pool 门面访问,
 // 因此这里选什么驱动,services 层是无感的。
 setDbDriver(new PgDriver(config.databaseUrl));
+
+// 注入广播实现。与驱动同理:业务层只认 broadcast.ts 的门面。
+// 边缘模式没有长连接,保持空实现 —— 数据已落库,由 /api/player/sync 轮询投递。
+if (config.runtime === 'server') setBroadcaster(wsBroadcaster);
 
 const app = express();
 app.use(express.json());

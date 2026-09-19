@@ -1,7 +1,7 @@
 import {Router} from 'express';
 import {HttpError, requireClassroomAccess, requireTeacher} from '../middleware.js';
 import {getClassroomStatus, registerClassroom} from '../services/classrooms.js';
-import {broadcastPlayerCommand} from '../services/wsHub.js';
+import {broadcastPlayerCommand} from '../broadcast.js';
 import {isOnline} from '../services/presence.js';
 import {enqueuePlayerCommand} from '../services/playerCommands.js';
 

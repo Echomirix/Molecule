@@ -1,11 +1,16 @@
-import {pool} from './db.js';
+import {closeDb, setDbDriver} from './db.js';
+import {PgDriver} from './db/pg.js';
+import {config} from './config.js';
 import {applySchema} from './schema.js';
+
+// 独立入口,同样需要先注入数据库驱动(与 index.ts 一致:Node 侧固定用 PostgreSQL)
+setDbDriver(new PgDriver(config.databaseUrl));
 
 /** 手动迁移入口。注意:服务启动时也会自动应用 schema(见 index.ts)。 */
 async function migrate(): Promise<void> {
     await applySchema();
     console.log('[migrate] schema 已应用');
-    await pool.end();
+    await closeDb();
 }
 
 migrate().catch((err) => {

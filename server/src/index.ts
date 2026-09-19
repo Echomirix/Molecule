@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import express from 'express';
-import {pool} from './db.js';
+import {closeDb, pool, setDbDriver} from './db.js';
+import {PgDriver} from './db/pg.js';
 import {config, HISTORY_RETENTION_DAYS, PLAYING_TIMEOUT_MS} from './config.js';
 import {errorHandler} from './middleware.js';
 import {authRouter} from './routes/auth.js';
@@ -15,6 +16,10 @@ import {cleanupHistory, recoverPending, recoverPlayingTimeout} from './services/
 import {cleanupPlayerCommands} from './services/playerCommands.js';
 import {hashPassword} from './crypto.js';
 import {ensureSchema} from './schema.js';
+
+// 注入数据驱动。必须早于任何一次查询 —— 业务代码通过 db.ts 的 pool 门面访问,
+// 因此这里选什么驱动,services 层是无感的。
+setDbDriver(new PgDriver(config.databaseUrl));
 
 const app = express();
 app.use(express.json());
@@ -153,6 +158,6 @@ start().catch((err) => {
 process.on('SIGINT', () => {
     console.log('[server] 正在退出...');
     server.close(() => {
-        pool.end().then(() => process.exit(0));
+        closeDb().then(() => process.exit(0));
     });
 });

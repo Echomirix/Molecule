@@ -1,7 +1,7 @@
+using Avalonia.Threading;
 using ClassIsland.Shared.Enums;
 using ClassIsland.Shared.IPC;
 using ClassIsland.Shared.IPC.Abstractions.Services;
-using ClassIsland.Shared.Models.Profile;
 using dotnetCampus.Ipc.CompilerServices.GeneratedProxies;
 
 namespace SClient.Services;
@@ -30,9 +30,6 @@ public class ClassIslandIpc : IDisposable
 
     /// <summary>距离下一节课上课的剩余时间(课间状态下即剩余课间)</summary>
     public TimeSpan OnClassTimeLeft { get; private set; } = TimeSpan.Zero;
-
-    /// <summary>当前时间项</summary>
-    public TimeLayoutItem? CurrentTimeLayoutItem { get; private set; }
 
     /// <summary>当前是否放学(放学无 TimeState,靠事件标记)</summary>
     public bool IsAfterSchool { get; private set; }
@@ -87,15 +84,6 @@ public class ClassIslandIpc : IDisposable
     /// <summary>当前时间点状态变化(IPC 通知 + 每秒轮询都会触发)</summary>
     public event Action<TimeState>? OnStateChanged;
 
-    /// <summary>上课(ClassIsland OnClassNotifyId)</summary>
-    public event Action? OnClass;
-
-    /// <summary>课间休息 / 下课(ClassIsland OnBreakingTimeNotifyId)</summary>
-    public event Action? OnBreaking;
-
-    /// <summary>放学(ClassIsland OnAfterSchoolNotifyId)</summary>
-    public event Action? OnAfterSchool;
-
     public event Action<bool>? OnConnectionChanged;
 
     public async Task StartAsync()
@@ -109,24 +97,30 @@ public class ClassIslandIpc : IDisposable
         while (!token.IsCancellationRequested)
             try
             {
-                _client = new IpcClient();
+                var client = new IpcClient();
+                _client = client;
 
                 // 需在 Connect 前注册事件处理器。
                 // ClassIsland 内置 4 个通知:上课 / 课间休息 / 放学 / 当前时间点状态变化,
                 // 全部订阅,避免"只靠轮询 CurrentState"造成上课/下课切换滞后。
-                _client.JsonIpcProvider.AddNotifyHandler(IpcRoutedNotifyIds.CurrentTimeStateChangedNotifyId,
-                    OnTimeStateChanged);
-                _client.JsonIpcProvider.AddNotifyHandler(IpcRoutedNotifyIds.OnClassNotifyId, OnClassEvent);
-                _client.JsonIpcProvider.AddNotifyHandler(IpcRoutedNotifyIds.OnBreakingTimeNotifyId, OnBreakingEvent);
-                _client.JsonIpcProvider.AddNotifyHandler(IpcRoutedNotifyIds.OnAfterSchoolNotifyId, OnAfterSchoolEvent);
+                client.JsonIpcProvider.AddNotifyHandler(IpcRoutedNotifyIds.CurrentTimeStateChangedNotifyId,
+                    () => QueueRefresh(client));
+                client.JsonIpcProvider.AddNotifyHandler(IpcRoutedNotifyIds.OnClassNotifyId,
+                    () => QueueRefresh(client));
+                client.JsonIpcProvider.AddNotifyHandler(IpcRoutedNotifyIds.OnBreakingTimeNotifyId,
+                    () => QueueRefresh(client));
+                client.JsonIpcProvider.AddNotifyHandler(IpcRoutedNotifyIds.OnAfterSchoolNotifyId,
+                    () => QueueRefresh(client, afterSchool: true));
 
-                await _client.Connect();
-                _lessons = _client.Provider.CreateIpcProxy<IPublicLessonsService>(_client.PeerProxy);
+                await client.Connect();
+                token.ThrowIfCancellationRequested();
+                var peer = client.PeerProxy ?? throw new IOException("ClassIsland 未返回 IPC 对端");
+                _lessons = client.Provider.CreateIpcProxy<IPublicLessonsService>(peer);
                 IsConnected = true;
-                OnConnectionChanged?.Invoke(true);
 
                 // 连接后读取一次初始状态
                 RefreshState();
+                OnConnectionChanged?.Invoke(true);
 
                 // 保持连接:等待取消或连接断开(IPC 无主动断开事件,这里周期性刷新状态并探活)
                 while (!token.IsCancellationRequested)
@@ -142,10 +136,15 @@ public class ClassIslandIpc : IDisposable
             catch
             {
                 // ClassIsland 未运行或连接失败,5 秒后重试
+                var wasConnected = IsConnected;
                 IsConnected = false;
+                _classPlanUsable = false;
+                IsAfterSchool = false;
+                CurrentState = TimeState.None;
+                OnClassTimeLeft = TimeSpan.Zero;
                 _client = null;
                 _lessons = null;
-                OnConnectionChanged?.Invoke(false);
+                if (wasConnected) OnConnectionChanged?.Invoke(false);
                 try
                 {
                     await Task.Delay(5000, token);
@@ -157,51 +156,35 @@ public class ClassIslandIpc : IDisposable
             }
     }
 
-    private void OnTimeStateChanged()
+    private void QueueRefresh(IpcClient client, bool afterSchool = false)
     {
-        RefreshState();
+        // IPC 回调来自后台线程，统一在 UI 线程更新课表和播放状态。
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!ReferenceEquals(_client, client) || !IsConnected) return;
+            try
+            {
+                RefreshState(afterSchool);
+            }
+            catch
+            {
+                // 下一次轮询会检测断线并负责重连。
+            }
+        });
     }
 
-    private void OnClassEvent()
-    {
-        // 先刷新缓存状态,再广播"上课"
-        RefreshState();
-        IsAfterSchool = false;
-        OnClass?.Invoke();
-    }
-
-    private void OnBreakingEvent()
-    {
-        // 先刷新缓存状态,再广播"课间休息 / 下课"
-        RefreshState();
-        OnBreaking?.Invoke();
-    }
-
-    private void OnAfterSchoolEvent()
-    {
-        // 注意顺序:RefreshState 在 OnClass 时会清掉放学标记,所以刷新之后再置位
-        RefreshState();
-        IsAfterSchool = true;
-        OnAfterSchool?.Invoke();
-    }
-
-    private void RefreshState()
+    private void RefreshState(bool afterSchool = false)
     {
         if (_lessons == null) return;
-        try
-        {
-            var state = _lessons.CurrentState;
-            CurrentState = state;
-            OnClassTimeLeft = _lessons.OnClassLeftTime;
-            CurrentTimeLayoutItem = _lessons.CurrentTimeLayoutItem;
-            _classPlanUsable = _lessons.IsClassPlanLoaded && _lessons.IsClassPlanEnabled;
-            // 状态回到上课,清除放学标记
-            if (state == TimeState.OnClass) IsAfterSchool = false;
-            OnStateChanged?.Invoke(state);
-        }
-        catch
-        {
-            /* IPC 调用失败忽略 */
-        }
+        var state = _lessons.CurrentState;
+        var classLeft = _lessons.OnClassLeftTime;
+        var usable = _lessons.IsClassPlanLoaded && _lessons.IsClassPlanEnabled;
+
+        IsAfterSchool = usable && state is not (TimeState.OnClass or TimeState.PrepareOnClass) &&
+                        (afterSchool || IsAfterSchool);
+        CurrentState = state;
+        OnClassTimeLeft = classLeft;
+        _classPlanUsable = usable;
+        OnStateChanged?.Invoke(state);
     }
 }

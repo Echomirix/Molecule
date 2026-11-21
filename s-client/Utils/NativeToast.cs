@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security;
 using System.Threading;
 using Microsoft.Win32;
@@ -11,13 +12,11 @@ namespace SClient.Utils;
 ///     未打包(unpackaged)应用必须提供 AUMID,否则 CreateToastNotifier 会抛异常。
 ///     这里在首次发送时把 AUMID 写进注册表
 ///     HKCU\Software\Classes\AppUserModelId\{Aumid}(DisplayName + IconUri),
+///     并创建带相同 AUMID 的开始菜单快捷方式（Win10 桌面 Toast 的必要条件）。
 ///     通知中显示的应用名与图标即为本程序。
 ///
-///     关于"既不被折叠、又像普通通知一样几秒后消失":
-///     - 能穿透专注助手(勿扰)、不被折叠的只有 alarm / reminder / incomingcall 等"需要
-///       用户处理"的场景,而它们按设计会一直停留 —— 系统层面没有两者兼得的类型
-///     - 因此这里用 scenario="reminder" 保证每次都弹出,再在 HideAfterSeconds 后主动
-///       收起横幅并清掉通知中心残留,行为即等价于"响一声 + 几秒后消失"的普通通知
+///     当前通知没有动作按钮，因此系统会把 reminder 场景按普通通知处理。
+///     横幅能否出现仍取决于系统通知设置和专注助手；定时清理通知中心残留。
 ///     - Tag 每次唯一:相同 Tag 的新通知只会替换旧通知(静默更新、不弹横幅)
 ///     任一步骤失败都返回 false,由调用方决定是否降级。
 /// </summary>
@@ -37,13 +36,11 @@ public static class NativeToast
     private const int HideAfterSeconds = 20;
 
     private static bool _registered;
-    private static bool _unavailable;
     private static int _seq;
 
     /// <summary>发送一条原生通知;失败返回 false</summary>
     public static bool TryShow(string title, string body)
     {
-        if (_unavailable) return false;
         // Toast 需要 Windows 10 1703(15063)及以上
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063)) return false;
 
@@ -52,8 +49,7 @@ public static class NativeToast
             EnsureRegistered();
 
             var notifier = ToastNotificationManager.CreateToastNotifier(Aumid);
-            // 系统或用户关闭了本应用的通知:直接判定失败,
-            // 让调用方保留全屏画面(而不是收起后什么都看不到)
+            // 系统或用户关闭了本应用的通知:直接判定失败
             if (notifier.Setting != NotificationSetting.Enabled) return false;
 
             // 唯一 Tag(长度需 ≤16):同 Tag 只会替换旧通知、不弹横幅
@@ -73,9 +69,8 @@ public static class NativeToast
         }
         catch (Exception ex)
         {
-            // 常见原因:系统/组策略关闭了通知、AUMID 注册未生效
-            Debug.WriteLine($"[toast] 原生通知发送失败,后续降级: {ex.Message}");
-            _unavailable = true;
+            // 临时故障允许下次发送时重试
+            Debug.WriteLine($"[toast] 原生通知发送失败: {ex.Message}");
             return false;
         }
     }
@@ -88,8 +83,7 @@ public static class NativeToast
     /// 通知会退化成系统占位文案(中文显示为"新通知",英文为 "New notification")。
     /// ToastGeneric 是 Windows 10/11 的现行模板,<text> 按出现顺序即为标题、正文。
     ///
-    /// scenario="reminder":不折叠、可穿透专注助手;声音显式指定为普通通知音(只响一次),
-    /// 因为 reminder 默认音更长更响。停留问题由 ScheduleHide 的定时收起解决。
+    /// 未提供动作按钮时，系统会把 reminder 当作普通通知；指定普通通知音。
     /// 注意:ToastNotification.Scenario 属性及其 ToastScenario 枚举在 CsWinRT 投影中不可用,
     /// 只能通过 XML 属性设置。
     /// </summary>
@@ -120,7 +114,7 @@ public static class NativeToast
         {
             await Task.Delay(TimeSpan.FromSeconds(HideAfterSeconds));
 
-            // Hide 只对 alarm/reminder 这类仍在屏幕上的通知有意义
+            // 若横幅仍在屏幕上则尝试收起
             try
             {
                 notifier.Hide(toast);
@@ -140,13 +134,6 @@ public static class NativeToast
             }
         });
     }
-
-    /// <summary>
-    /// 通知是否可用(只检查,不发送)。
-    /// 系统或策略关闭通知时返回 false,调用方应据此放弃"收起画面"等动作 ——
-    /// 这种状态下通知永远不会出现,收起画面等于什么都看不到。
-    /// </summary>
-    public static bool IsAvailable() => GetSetting() == NotificationSetting.Enabled;
 
     /// <summary>当前系统通知设置状态(供设置窗口展示,便于现场判断通知被谁关掉了)</summary>
     public static string DescribeSetting()
@@ -169,7 +156,6 @@ public static class NativeToast
     /// <summary>读取系统通知设置;平台不支持或异常时返回 null</summary>
     private static NotificationSetting? GetSetting()
     {
-        if (_unavailable) return null;
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063)) return null;
 
         try
@@ -191,7 +177,110 @@ public static class NativeToast
         using var key = Registry.CurrentUser.CreateSubKey($@"SOFTWARE\Classes\AppUserModelId\{Aumid}");
         key?.SetValue("DisplayName", DisplayName);
         var exe = Environment.ProcessPath;
-        if (!string.IsNullOrEmpty(exe) && File.Exists(exe)) key?.SetValue("IconUri", exe);
+        if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+            throw new InvalidOperationException("无法确定通知快捷方式的程序路径");
+        key?.SetValue("IconUri", exe);
+        EnsureStartMenuShortcut(exe);
         _registered = true;
+    }
+
+    /// <summary>Win10 要求开始菜单快捷方式设置 System.AppUserModel.ID。</summary>
+    private static void EnsureStartMenuShortcut(string exe)
+    {
+        var programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+        if (string.IsNullOrEmpty(programs)) throw new InvalidOperationException("无法确定开始菜单路径");
+        var path = Path.Combine(programs, "ClassCallDisplay.lnk");
+        Directory.CreateDirectory(programs);
+
+        var link = (IShellLinkW)new ShellLink();
+        try
+        {
+            link.SetPath(exe);
+            link.SetDescription(DisplayName);
+
+            var propertyStore = (IPropertyStore)link;
+            var key = new PropertyKey(new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
+            var value = new PropVariant { ValueType = 31, StringValue = Marshal.StringToCoTaskMemUni(Aumid) };
+            try
+            {
+                propertyStore.SetValue(ref key, ref value);
+                propertyStore.Commit();
+            }
+            finally
+            {
+                PropVariantClear(ref value);
+            }
+
+            ((IPersistFile)link).Save(path, true);
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(link);
+        }
+    }
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PropVariant value);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PropertyKey(Guid formatId, uint propertyId)
+    {
+        public Guid FormatId = formatId;
+        public uint PropertyId = propertyId;
+    }
+
+    // PROPVARIANT 的 x64 原生大小为 24 字节；本程序固定发布为 win-x64。
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct PropVariant
+    {
+        [FieldOffset(0)] public ushort ValueType;
+        [FieldOffset(8)] public nint StringValue;
+    }
+
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLink { }
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW
+    {
+        void GetPath();
+        void GetIDList();
+        void SetIDList();
+        void GetDescription();
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string description);
+        void GetWorkingDirectory();
+        void SetWorkingDirectory();
+        void GetArguments();
+        void SetArguments();
+        void GetHotkey();
+        void SetHotkey();
+        void GetShowCmd();
+        void SetShowCmd();
+        void GetIconLocation();
+        void SetIconLocation();
+        void SetRelativePath();
+        void Resolve();
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+    }
+
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPropertyStore
+    {
+        void GetCount();
+        void GetAt();
+        void GetValue();
+        void SetValue(ref PropertyKey key, ref PropVariant value);
+        void Commit();
+    }
+
+    [ComImport, Guid("0000010B-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IPersistFile
+    {
+        void GetClassID();
+        void IsDirty();
+        void Load();
+        void Save([MarshalAs(UnmanagedType.LPWStr)] string fileName, [MarshalAs(UnmanagedType.Bool)] bool remember);
+        void SaveCompleted();
+        void GetCurFile();
     }
 }

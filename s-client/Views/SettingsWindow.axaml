@@ -55,16 +55,39 @@
                 </ComboBox>
             </StackPanel>
 
-            <!-- 下课缓冲 -->
             <StackPanel Spacing="6">
-                <CheckBox x:Name="BufferBox" Content="启用下课缓冲期(默认关闭)" />
-                <TextBlock Text="关闭时:确认下课且课表已下课即直接播放。开启后会先缓冲一段时间再播报(防拖堂)。"
+                <TextBlock Text="下课播放" FontSize="14" FontWeight="SemiBold" />
+                <CheckBox x:Name="RequireDismissBox" Content="需要点击「确认下课」" />
+                <TextBlock Text="关闭后由 ClassIsland 的课间或放学状态触发。课表不可用时继续排队。"
+                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+                <CheckBox x:Name="BufferBox" Content="启用下课缓冲期" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="缓冲时长（秒）" FontSize="13" VerticalAlignment="Center" Width="120" />
+                    <NumericUpDown x:Name="BufferSecondsBox" Width="140"
+                                   Minimum="0" Maximum="3600" Increment="1" FormatString="0"
+                                   IsEnabled="{ReflectionBinding #BufferBox.IsChecked}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="课前停止（分钟）" FontSize="13" VerticalAlignment="Center" Width="120" />
+                    <NumericUpDown x:Name="StopBeforeClassBox" Width="140"
+                                   Minimum="0" Maximum="120" Increment="1" FormatString="0" />
+                </StackPanel>
+                <TextBlock Text="距下节课的时间小于或等于设定值时，暂停开始新的播报。放学后自动播完队列。"
                            FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
             </StackPanel>
 
             <!-- 语音重复播放 -->
             <StackPanel Spacing="6">
-                <TextBlock Text="语音重复播放" FontSize="14" FontWeight="SemiBold" />
+                <TextBlock Text="播报语音" FontSize="14" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="音量（%）" FontSize="13" VerticalAlignment="Center" Width="64" />
+                    <NumericUpDown x:Name="SpeechVolumeBox" Width="140"
+                                   Minimum="0" Maximum="500" Increment="5" FormatString="0" />
+                    <Button x:Name="TestSpeechButton" Content="试听" VerticalAlignment="Center"
+                            Click="OnTestSpeechClicked" />
+                </StackPanel>
+                <TextBlock x:Name="SpeechPreviewStatus" IsVisible="False" FontSize="12"
+                           Foreground="#8E8E93" TextWrapping="Wrap" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <TextBlock Text="重复次数" FontSize="13" VerticalAlignment="Center" Width="64" />
                     <NumericUpDown x:Name="RepeatCountBox" Width="140"

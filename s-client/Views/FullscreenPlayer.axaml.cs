@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using NAudio.Wave;
 using SClient.Models;
+using SClient.Services;
 using SClient.Utils;
 
 namespace SClient.Views;
@@ -22,8 +23,7 @@ public partial class FullscreenPlayer : Window
     /// <summary>当前播报的内容(双击收起后用它弹通知)</summary>
     private CallItem? _currentCall;
 
-    private bool _dismissedByUser;
-    private DateTime _lastPressUtc = DateTime.MinValue;
+    private long? _lastPress;
     private double _rippleCenterX;
     private double _rippleCenterY;
 
@@ -108,7 +108,7 @@ public partial class FullscreenPlayer : Window
         {
             var isNotice = req.Call.IsNotice;
             _currentCall = req.Call;
-            _dismissedByUser = false;
+            _lastPress = null;
 
             // 呼叫模式内容
             StudentText.Text = req.Call.StudentName;
@@ -158,36 +158,36 @@ public partial class FullscreenPlayer : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            _closeCts?.Cancel();
-            BeginDismiss();
+            StopAudio();
+            _ = DismissAsync();
         });
     }
 
-    private void BeginDismiss()
+    private Task<bool> DismissAsync()
     {
-        // 这里刻意不停止音频:收起动画只有 450ms,而语音往往还在播,
-        // 立刻 StopAudio 会把播报截断。音频交由自然播完后的 PlaybackStopped 释放,
-        // 或在下一条 Play / 窗口关闭时停止。
+        if (!IsVisible || _currentCall == null) return Task.FromResult(false);
+        _currentCall = null;
+        _closeCts?.Cancel();
         _clockCts?.Cancel();
-        // 涟漪收回 + 内容同步淡出,整段动画结束后才隐藏窗口,避免画面"啪"地一下消失
-        _ = AnimateRippleAsync(1.0, 0.0, 450, RippleEaseOut, 1.0, 0.0, true);
+        return AnimateRippleAsync(RippleScaleTransform.ScaleX, 0.0, 450, RippleEaseOut,
+            ContentLayer.Opacity, 0.0, hideAtEnd: true);
     }
 
     /// <summary>播报过程中"点击两次屏幕":双击判定后收起全屏广播</summary>
     private void OnPlayerPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (!IsVisible || _dismissedByUser || _currentCall == null) return;
+        if (!IsVisible || _currentCall is not { } call) return;
+        if (e.Pointer.Type == PointerType.Mouse && !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
 
-        var now = DateTime.UtcNow;
-        if (now - _lastPressUtc <= DoubleClickWindow)
+        var now = Stopwatch.GetTimestamp();
+        if (_lastPress is { } previous && Stopwatch.GetElapsedTime(previous, now) <= DoubleClickWindow)
         {
-            _lastPressUtc = DateTime.MinValue;
-            // 原生通知发不出去时,这次双击完全不生效(保持全屏广播)
-            if (DismissToToast()) _dismissedByUser = true;
+            _lastPress = null;
+            _ = DismissToToastAsync(call);
         }
         else
         {
-            _lastPressUtc = now; // 第一次点击只记录时间
+            _lastPress = now;
         }
     }
 
@@ -199,35 +199,20 @@ public partial class FullscreenPlayer : Window
     ///     抑制通知 —— 实测表现就是"不播报时通知能弹,一播报怎么都不弹"。
     ///     所以必须先收起画面、退出全屏状态,再发通知。
     ///
-    ///     返回是否受理本次双击;通知被系统关闭时不做任何收起动作,保持全屏广播。
+    ///     双击始终收起全屏。通知发送失败时静默忽略,避免用户被全屏画面困住。
     /// </summary>
-    private bool DismissToToast()
+    private async Task DismissToToastAsync(CallItem call)
     {
-        var call = _currentCall;
-        if (call == null) return false;
-
-        // 只做可用性检查(不真发):不可用就当作没双击,继续全屏广播
-        if (!NativeToast.IsAvailable()) return false;
-
         var title = call.IsNotice ? "教室通知" : "呼叫学生";
         var body = call.IsNotice
             ? call.Content
             : $"{call.StudentName} 请到 {call.Location}"
               + (string.IsNullOrEmpty(call.Reason) ? "" : $" · {call.Reason}");
 
-        Win32.SetTaskbarVisible(true); // 先把任务栏还回去
-        BeginDismiss();                // 450ms 淡出 + 动画结束时隐藏窗口
-
-        _ = ShowToastAfterDismissAsync(title, body);
-        return true;
-    }
-
-    /// <summary>等窗口隐藏(退出全屏应用状态)后再发通知,否则会被系统抑制</summary>
-    private static async Task ShowToastAfterDismissAsync(string title, string body)
-    {
-        // 淡出动画 450ms,再留 350ms 余量确保窗口已隐藏、系统已解除全屏判定
-        await Task.Delay(800);
-        NativeToast.TryShow(title, body);
+        if (!await DismissAsync()) return;
+        // 留出时间让系统识别窗口已退出全屏。
+        await Task.Delay(350);
+        if (!IsVisible) NativeToast.TryShow(title, body);
     }
 
     private async Task AutoCloseAsync(double seconds, CancellationToken token)
@@ -235,7 +220,7 @@ public partial class FullscreenPlayer : Window
         try
         {
             await Task.Delay(TimeSpan.FromSeconds(seconds), token);
-            BeginDismiss();
+            await DismissAsync();
         }
         catch (OperationCanceledException)
         {
@@ -256,7 +241,7 @@ public partial class FullscreenPlayer : Window
         // easeInCubic（退场）
     }
 
-    private async Task AnimateRippleAsync(
+    private async Task<bool> AnimateRippleAsync(
         double from, double to, int durationMs,
         Func<double, double> easing,
         double contentFrom, double contentTo, bool hideAtEnd = false)
@@ -291,9 +276,12 @@ public partial class FullscreenPlayer : Window
                 Hide();
                 Win32.SetTaskbarVisible(true); // 恢复任务栏
             }
+
+            return true;
         }
         catch (OperationCanceledException)
         {
+            return false;
         }
         finally
         {
@@ -329,10 +317,7 @@ public partial class FullscreenPlayer : Window
         _audioRemaining--;
         try
         {
-            WaveStream reader = path.EndsWith(".mp3")
-                ? new MediaFoundationReader(path)
-                : new WaveFileReader(path);
-
+            var reader = SpeechOutput.OpenFile(path);
             _waveStream = reader;
             var waveOut = new WaveOutEvent();
             // 播完后在 UI 线程释放资源(PlaybackStopped 由后台线程触发)。
@@ -342,10 +327,11 @@ public partial class FullscreenPlayer : Window
                 if (!ReferenceEquals(_waveOut, waveOut)) return;
                 var more = _audioRemaining; // 必须在释放资源之前取出(StopAudio 会清零)
                 ReleaseAudioResources();
-                if (more > 0) ScheduleNextAudioPass();
+                if (more > 0) _ = ScheduleNextAudioPassAsync();
             });
             _waveOut = waveOut;
-            waveOut.Init(reader);
+
+            waveOut.Init(SpeechOutput.WithVolume(reader, App.Settings.SpeechVolumeSafe));
             waveOut.Play();
         }
         catch
@@ -355,30 +341,35 @@ public partial class FullscreenPlayer : Window
     }
 
     /// <summary>按设置的间隔排下一遍播放(可被停止 / 新播报取消)</summary>
-    private void ScheduleNextAudioPass()
+    private async Task ScheduleNextAudioPassAsync()
     {
         var interval = App.Settings?.RepeatIntervalSafe ?? 0;
         CancelPendingAudioPass();
         var cts = new CancellationTokenSource();
         _audioRepeatCts = cts;
+        var token = cts.Token;
 
-        _ = Task.Run(async () =>
+        try
         {
-            try
+            if (interval > 0) await Task.Delay(TimeSpan.FromSeconds(interval), token);
+            if (!token.IsCancellationRequested) StartAudioPass();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_audioRepeatCts, cts))
             {
-                if (interval > 0) await Task.Delay(TimeSpan.FromSeconds(interval), cts.Token);
-                if (!cts.Token.IsCancellationRequested) Dispatcher.UIThread.Post(StartAudioPass);
+                _audioRepeatCts = null;
+                cts.Dispose();
             }
-            catch (OperationCanceledException)
-            {
-                /* 已被停止或新播报取代 */
-            }
-        }, cts.Token);
+        }
     }
 
     /// <summary>
     ///     停止音频并取消待播的下一遍。
-    ///     注意:BeginDismiss 刻意不调用它 —— 收起画面时语音(含重复)要继续播完,不能截断。
+    ///     双击收起画面后继续播完语音，状态机停止播报时取消音频。
     /// </summary>
     private void StopAudio()
     {

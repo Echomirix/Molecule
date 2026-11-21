@@ -3,14 +3,21 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Platform;
 using Avalonia.VisualTree;
+using NAudio.Wave;
 using SClient.Models;
+using SClient.Services;
 using SClient.Utils;
 
 namespace SClient.Views;
 
 public partial class SettingsWindow : Window
 {
+    private CancellationTokenSource? _speechPreviewCts;
+
+    public event Action? SettingsSaved;
+
     public SettingsWindow()
     {
         InitializeComponent();
@@ -30,7 +37,11 @@ public partial class SettingsWindow : Window
         UpdateEdgeModeUi();
         EdgeModeBox.IsCheckedChanged += (_, _) => UpdateEdgeModeUi();
         ScreenModeBox.SelectedIndex = Math.Clamp(App.Settings.ScreenMode, 0, 2);
+        RequireDismissBox.IsChecked = App.Settings.RequireDismissConfirmation;
         BufferBox.IsChecked = App.Settings.BufferEnabled;
+        BufferSecondsBox.Value = App.Settings.BufferSecondsSafe;
+        StopBeforeClassBox.Value = App.Settings.StopBeforeClassMinutesSafe;
+        SpeechVolumeBox.Value = App.Settings.SpeechVolumeSafe;
         RepeatCountBox.Value = App.Settings.RepeatCountSafe;
         RepeatIntervalBox.Value = (decimal)App.Settings.RepeatIntervalSafe;
         AutoStartBox.IsChecked = AutoStart.IsEnabled();   // 以注册表为准
@@ -48,6 +59,59 @@ public partial class SettingsWindow : Window
             ? "已发送测试通知,请查看屏幕右下角"
             : "发送失败:请在「设置 → 系统 → 通知」中允许本应用通知";
         ToastSettingText.Text = NativeToast.DescribeSetting();
+    }
+
+    private async void OnTestSpeechClicked(object? sender, RoutedEventArgs e)
+    {
+        if (_speechPreviewCts != null) return;
+
+        var volume = ReadSpeechVolume();
+        SpeechPreviewStatus.IsVisible = true;
+        if (volume == 0)
+        {
+            SpeechPreviewStatus.Text = "当前试听音量为 0%，处于静音。";
+            return;
+        }
+
+        using var cts = new CancellationTokenSource();
+        _speechPreviewCts = cts;
+        TestSpeechButton.IsEnabled = false;
+        SpeechPreviewStatus.Text = $"正在以 {volume}% 音量试听…";
+
+        try
+        {
+            using var audio = AssetLoader.Open(new Uri("avares://ClassCallDisplay/Assets/speech-preview.wav"));
+            using var reader = new WaveFileReader(audio);
+            using var output = new WaveOutEvent();
+            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            output.PlaybackStopped += (_, args) =>
+            {
+                if (args.Exception is { } error) finished.TrySetException(error);
+                else finished.TrySetResult();
+            };
+            output.Init(SpeechOutput.WithVolume(reader, volume));
+            output.Play();
+            await finished.Task.WaitAsync(cts.Token);
+            SpeechPreviewStatus.Text = $"已按 {volume}% 音量试听。";
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+        }
+        catch (Exception)
+        {
+            SpeechPreviewStatus.Text = "试听失败，请检查音频输出设备。";
+        }
+        finally
+        {
+            _speechPreviewCts = null;
+            TestSpeechButton.IsEnabled = true;
+        }
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _speechPreviewCts?.Cancel();
+        base.OnClosed(e);
     }
 
     private async void OnCopyClicked(object? sender, RoutedEventArgs e)
@@ -131,11 +195,18 @@ public partial class SettingsWindow : Window
         return box.Value;
     }
 
+    private int ReadSpeechVolume()
+        => (int)Math.Clamp(ReadNumber(SpeechVolumeBox) ?? App.Settings.SpeechVolumeSafe, 0m,
+            AppSettings.MaxSpeechVolume);
+
     private void OnSaveClicked(object? sender, RoutedEventArgs e)
     {
         // 必须在结束编辑之前取数:失焦会把无法解析的文本回退成旧值。
         var repeatCount = ReadNumber(RepeatCountBox);
         var repeatInterval = ReadNumber(RepeatIntervalBox);
+        var bufferSeconds = ReadNumber(BufferSecondsBox);
+        var stopBeforeClass = ReadNumber(StopBeforeClassBox);
+        var speechVolume = ReadSpeechVolume();
         var pollInterval = ReadNumber(PollIntervalBox);
         var idlePollInterval = ReadNumber(IdlePollBox);
 
@@ -174,14 +245,20 @@ public partial class SettingsWindow : Window
         App.Settings.PollOnlyWhenBreaking = PollOnlyBreakingBox.IsChecked == true;
         App.Settings.IdlePollIntervalSeconds = (int)(idlePollInterval ?? 0m);
         App.Settings.ScreenMode = ScreenModeBox.SelectedIndex >= 0 ? ScreenModeBox.SelectedIndex : 0;
+        var confirmationChanged = App.Settings.RequireDismissConfirmation != (RequireDismissBox.IsChecked == true);
+        App.Settings.RequireDismissConfirmation = RequireDismissBox.IsChecked == true;
         App.Settings.BufferEnabled = BufferBox.IsChecked == true;
+        App.Settings.BufferSeconds = (int)Math.Clamp(bufferSeconds ?? 30m, 0m, 3600m);
+        App.Settings.StopBeforeClassMinutes = (int)Math.Clamp(stopBeforeClass ?? 3m, 0m, 120m);
+        App.Settings.SpeechVolume = speechVolume;
         App.Settings.AudioRepeatCount = (int)(repeatCount ?? 1m);
         App.Settings.AudioRepeatIntervalSec = (double)(repeatInterval ?? 2m);
         App.Settings.SetupCompleted = true; // 标记已完成首次配置,后续启动不再自动弹出
         App.Settings.Save();
 
-        // 其余配置(播放屏幕、下课缓冲、语音重复)都在使用处实时读取,无需额外处理
         if (connectionChanged) App.Channel.Rebuild();
+        App.Player.ApplySettings(confirmationChanged);
+        SettingsSaved?.Invoke();
 
         // 开机自启动:写当前用户注册表 Run 项
         if (!AutoStart.SetEnabled(AutoStartBox.IsChecked == true))

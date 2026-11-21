@@ -24,6 +24,7 @@
     <ItemGroup>
         <!-- 窗口图标与托盘图标(Avalonia 资源:avares://ClassCallDisplay/Assets/app.png) -->
         <AvaloniaResource Include="Assets/app.png" />
+        <AvaloniaResource Include="Assets/speech-preview.wav" />
     </ItemGroup>
 
     <ItemGroup>

@@ -52,8 +52,8 @@ npm run build               # 产物输出到 server/public
 ```bash
 cd s-client
 dotnet build                       # 调试构建
-dotnet publish -c Release -r win-x64 -p:PublishSingleFile=true --self-contained true
-# 产物在 bin/Release/net8.0-windows/win-x64/publish/,单文件 exe
+dotnet publish -c Release -r win-x64 --self-contained true -p:IncludeNativeLibrariesForSelfExtract=true
+# EXE 在 bin/Release/net8.0-windows10.0.19041.0/win-x64/publish/
 ```
 
 S 端依赖:
@@ -61,6 +61,8 @@ S 端依赖:
 - **ClassIsland** 运行中(通过官方 IPC 命名管道获取课表状态,未运行时每 5 秒轮询重连)
 - Windows 自带中文语音包(edge-tts 失败时 SAPI 降级)
 - 首次启动自动生成 `classid`,存 `%AppData%/ClassCallDisplay/settings.json`
+
+S 端设置默认要求点击「确认下课」。关闭后，ClassIsland 的课间或放学状态会自动触发播放。课表模式下，两种触发方式均支持配置下课缓冲（默认关闭，时长默认 30 秒）和课前停止播报的时间（默认 3 分钟）。播报音量支持 0–500%，默认 100%，可在设置里离线试听当前输入值。双击播报画面可收起全屏，系统通知可用时会随后发送。
 
 ## 部署(Docker)
 
@@ -97,5 +99,5 @@ docker compose up -d --build
 - 呼叫生命周期:`pending`(8s 反悔期)→ `queued` → `playing` → `played`/`cancelled`
 - 队列权威在服务器,S 端只是播放器,断网/重启不丢队列
 - S 端集成 ClassIsland 官方 IPC 获取上下课时间
-- 播放状态机:上课静默 → 确认下课缓冲(1min/10s)→ 课间逐条播(剩余 >3min)→ 放学自动播完
+- 播放状态机：上课静默排队，下课按设置确认与缓冲，课间逐条播报，放学自动播完
 - 语音降级链:edge-tts → Windows SAPI → 提示音

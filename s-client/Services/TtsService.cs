@@ -51,31 +51,37 @@ public class TtsService
     }
 
     /// <summary>合成语音,返回音频文件路径;失败返回 null</summary>
-    public async Task<string?> SynthesizeAsync(string text)
+    public async Task<string?> SynthesizeAsync(string text, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(text)) return null;
 
         // 1. edge-tts(微软云端神经语音,音质最好;需要能访问公网)
         try
         {
-            var path = await EdgeTtsAsync(text);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            var path = await EdgeTtsAsync(text, timeout.Token);
             if (path != null) return path;
             Log("edge-tts 未返回音频,降级到 Windows SAPI");
         }
         catch (Exception ex)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Log($"edge-tts 失败,降级到 Windows SAPI:{ex.Message}");
         }
 
         // 2. Windows SAPI(本机合成,音质较机械)
         try
         {
-            var path = SapiTts(text);
+            var path = await Task.Run(() => SapiTts(text), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (path != null) return path;
             Log("SAPI 未生成音频,降级到提示音");
         }
         catch (Exception ex)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             Log($"SAPI 失败,降级到提示音:{ex.Message}");
         }
 
@@ -92,7 +98,7 @@ public class TtsService
     }
 
     /// <summary>edge-tts 在线合成,返回 mp3 文件路径</summary>
-    private static async Task<string?> EdgeTtsAsync(string text)
+    private static async Task<string?> EdgeTtsAsync(string text, CancellationToken cancellationToken)
     {
         // 缓存键带上语音与版本:换音色 / 升级版本后自动失效
         var cachePath = Path.Combine(CacheDir,
@@ -110,15 +116,15 @@ public class TtsService
         ws.Options.SetRequestHeader("Pragma", "no-cache");
         ws.Options.SetRequestHeader("Cache-Control", "no-cache");
 
-        await ws.ConnectAsync(new Uri(url), CancellationToken.None);
+        await ws.ConnectAsync(new Uri(url), cancellationToken);
 
         // 必须是两个独立帧:先配置,后内容
-        await SendTextAsync(ws, BuildSpeechConfigMessage());
-        await SendTextAsync(ws, BuildSsmlMessage(text));
+        await SendTextAsync(ws, BuildSpeechConfigMessage(), cancellationToken);
+        await SendTextAsync(ws, BuildSsmlMessage(text), cancellationToken);
 
         var buffer = new byte[64 * 1024];
-        var frame = new MemoryStream();
-        var audio = new MemoryStream();
+        using var frame = new MemoryStream();
+        using var audio = new MemoryStream();
 
         while (true)
         {
@@ -128,7 +134,7 @@ public class TtsService
             WebSocketReceiveResult result;
             do
             {
-                result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), CancellationToken.None);
+                result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), cancellationToken);
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
                     closed = true;
@@ -163,7 +169,16 @@ public class TtsService
 
         if (audio.Length == 0) return null;
 
-        await File.WriteAllBytesAsync(cachePath, audio.ToArray());
+        var temporaryPath = $"{cachePath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await File.WriteAllBytesAsync(temporaryPath, audio.ToArray(), cancellationToken);
+            File.Move(temporaryPath, cachePath, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporaryPath);
+        }
         return cachePath;
     }
 
@@ -243,9 +258,25 @@ public class TtsService
             Log($"未找到中文 SAPI 语音,使用默认语音:{ex.Message}");
         }
 
-        synth.SetOutputToWaveFile(cachePath);
-        synth.Speak(text);
-        synth.SetOutputToNull();
+        var temporaryPath = $"{cachePath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            synth.SetOutputToWaveFile(temporaryPath);
+            try
+            {
+                synth.Speak(text);
+            }
+            finally
+            {
+                synth.SetOutputToNull();
+            }
+
+            File.Move(temporaryPath, cachePath, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporaryPath);
+        }
         return cachePath;
     }
 
@@ -259,9 +290,9 @@ public class TtsService
         }
     }
 
-    private static async Task SendTextAsync(ClientWebSocket ws, string text)
+    private static async Task SendTextAsync(ClientWebSocket ws, string text, CancellationToken cancellationToken)
         => await ws.SendAsync(new ArraySegment<byte>(Encoding.UTF8.GetBytes(text)),
-            WebSocketMessageType.Text, true, CancellationToken.None);
+            WebSocketMessageType.Text, true, cancellationToken);
 
     /// <summary>记录降级原因(WinExe 没有控制台,写到临时目录) </summary>
     private static void Log(string message)

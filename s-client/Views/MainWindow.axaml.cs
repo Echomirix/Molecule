@@ -84,6 +84,8 @@ public partial class MainWindow : Window
         SizeChanged += OnWindowSizeChanged;
 
         ClassIdText.Text = "编号:" + ShortClassId(App.Settings.Classid);
+        UpdatePlaybackControls(App.Player.Phase);
+        UpdateIpcConnectionText(App.Ipc.IsConnected);
     }
 
     private void OnInteractionTick(object? sender, EventArgs e)
@@ -353,6 +355,13 @@ public partial class MainWindow : Window
         {
             _settingsWindow = new SettingsWindow();
             // 窗口关闭后置空引用,避免再次 Show 已关闭窗口导致崩溃
+            _settingsWindow.SettingsSaved += () =>
+            {
+                UpdatePlaybackControls(App.Player.Phase);
+                UpdateIpcConnectionText(App.Ipc.IsConnected);
+                UpdateIpcStateText();
+                UpdateBreakingText();
+            };
             _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         }
 
@@ -416,41 +425,28 @@ public partial class MainWindow : Window
 
     private void OnPhaseChanged(PlayerPhase phase)
     {
-        Dispatcher.UIThread.Post(() =>
+        Dispatcher.UIThread.Post(() => UpdatePlaybackControls(phase));
+    }
+
+    private void UpdatePlaybackControls(PlayerPhase phase)
+    {
+        DismissButton.IsVisible = App.Settings.RequireDismissConfirmation;
+        DismissButton.IsEnabled = phase == PlayerPhase.InClass;
+        DismissButton.Background = new SolidColorBrush(Color.Parse(DismissButton.IsEnabled ? "#34C759" : "#8E8E93"));
+        (PhaseText.Text, PhaseDetailText.Text) = phase switch
         {
-            switch (phase)
-            {
-                case PlayerPhase.InClass:
-                    PhaseText.Text = "上课中";
-                    PhaseDetailText.Text = "呼叫将静默排队";
-                    DismissButton.Background = new SolidColorBrush(Color.Parse("#34C759"));
-                    DismissButton.IsEnabled = true;
-                    break;
-                case PlayerPhase.Buffering:
-                    PhaseText.Text = "待缓冲";
-                    PhaseDetailText.Text = "确认下课,缓冲计时中";
-                    DismissButton.IsEnabled = false;
-                    break;
-                case PlayerPhase.Breaking:
-                    PhaseText.Text = "课间播报中";
-                    PhaseDetailText.Text = "正在逐条播报";
-                    DismissButton.Background = new SolidColorBrush(Color.Parse("#8E8E93"));
-                    DismissButton.IsEnabled = false;
-                    break;
-                case PlayerPhase.AfterSchool:
-                    PhaseText.Text = "放学播报中";
-                    PhaseDetailText.Text = "自动播完所有剩余";
-                    DismissButton.Background = new SolidColorBrush(Color.Parse("#8E8E93"));
-                    DismissButton.IsEnabled = false;
-                    break;
-            }
-        });
+            PlayerPhase.Buffering => ("下课缓冲", "缓冲计时中"),
+            PlayerPhase.Breaking => ("课间", "按队列顺序播报"),
+            PlayerPhase.AfterSchool => ("放学", "自动播完剩余队列"),
+            _ => ("等待下课", "呼叫静默排队")
+        };
     }
 
     private void OnNowPlaying(PlaybackRequest? req)
     {
         Dispatcher.UIThread.Post(() =>
         {
+            if (_disposed) return;
             if (req == null)
             {
                 _playerWindow?.HidePlayer();
@@ -483,7 +479,7 @@ public partial class MainWindow : Window
         Dispatcher.UIThread.Post(() =>
         {
             PhaseDetailText.Text = remaining.TotalSeconds > 0
-                ? $"缓冲 {(int)remaining.TotalSeconds} 秒后开始播报"
+                ? $"缓冲 {Math.Ceiling(remaining.TotalSeconds)} 秒后开始播报"
                 : "即将开始播报";
         });
     }
@@ -492,13 +488,19 @@ public partial class MainWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            IpcText.Text = connected ? "已连接" : "未连接(手动模式)";
+            UpdateIpcConnectionText(connected);
             IpcText.Foreground = connected
                 ? new SolidColorBrush(Color.Parse("#34C759"))
                 : new SolidColorBrush(Color.Parse("#8E8E93"));
             UpdateIpcStateText();
             UpdateBreakingText();
         });
+    }
+
+    private void UpdateIpcConnectionText(bool connected)
+    {
+        IpcText.Text = connected ? "已连接"
+            : App.Settings.RequireDismissConfirmation ? "未连接（手动模式）" : "未连接（等待课表）";
     }
 
     private void OnServerConnectionChanged(bool connected)
@@ -529,15 +531,14 @@ public partial class MainWindow : Window
     {
         if (!App.Ipc.IsConnected)
         {
-            // 无 ClassIsland:纯手动模式,无课间倒计时
-            BreakingText.Text = "手动";
+            BreakingText.Text = App.Settings.RequireDismissConfirmation ? "手动" : "—";
             return;
         }
 
         // 只有课间状态才有"剩余课间"可算;无法判断时显示 --:--
         var left = App.Ipc.BreakingTimeLeft;
         BreakingText.Text = left is { } remain && remain > TimeSpan.Zero
-            ? $"{remain.Minutes:00}:{remain.Seconds:00}"
+            ? $"{(int)remain.TotalMinutes:00}:{remain.Seconds:00}"
             : "--:--";
     }
 

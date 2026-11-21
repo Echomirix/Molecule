@@ -6,6 +6,8 @@ namespace SClient.Models;
 /// <summary>S 端本地配置(存 %AppData%/ClassCallDisplay/settings.json)</summary>
 public class AppSettings
 {
+    public const int MaxSpeechVolume = 500;
+
     /// <summary>教室 classid(首次启动生成)</summary>
     public string Classid { get; set; } = "";
 
@@ -15,8 +17,24 @@ public class AppSettings
     /// <summary>目标屏幕:0=主屏,1=扩展屏,2=全部</summary>
     public int ScreenMode { get; set; }
 
-    /// <summary>是否启用"确认下课"后的缓冲期(默认关闭:确认/下课即直接播放)</summary>
+    /// <summary>是否需要老师确认下课。关闭后由 ClassIsland 课表触发。</summary>
+    public bool RequireDismissConfirmation { get; set; } = true;
+
+    /// <summary>下课后是否启用缓冲期，默认关闭。</summary>
     public bool BufferEnabled { get; set; }
+
+    public int BufferSeconds { get; set; } = 30;
+    public int StopBeforeClassMinutes { get; set; } = 3;
+    public int SpeechVolume { get; set; } = 100;
+
+    [JsonIgnore]
+    public int BufferSecondsSafe => Math.Clamp(BufferSeconds, 0, 3600);
+
+    [JsonIgnore]
+    public int StopBeforeClassMinutesSafe => Math.Clamp(StopBeforeClassMinutes, 0, 120);
+
+    [JsonIgnore]
+    public int SpeechVolumeSafe => Math.Clamp(SpeechVolume, 0, MaxSpeechVolume);
 
     /// <summary>磁吸挂件垂直位置(屏幕设备像素;-1 表示未自定义,自动垂直居中)</summary>
     public int PanelY { get; set; } = -1;

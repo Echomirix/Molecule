@@ -38,7 +38,7 @@ public class App : Application
             Channel = new PlayerChannel(Settings);
             Ipc = new ClassIslandIpc();
             Tts = new TtsService();
-            Player = new PlayerStateMachine(Channel, Ipc, Tts);
+            Player = new PlayerStateMachine(Channel, Ipc, Tts, Settings);
 
             desktop.MainWindow = new MainWindow();
         }

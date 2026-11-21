@@ -1,6 +1,5 @@
 import {pool} from '../db.js';
 import {HttpError} from '../middleware.js';
-import {config, PENDING_GRACE_MS} from '../config.js';
 import type {CallKind, CallRow, CallStatus} from '../types.js';
 // 走广播门面而非 wsHub:后者依赖 Node 专有的 ws 包,直接 import 会拖进 Workers 构建
 import {broadcastCallCancel, broadcastCallCreated, broadcastQueueUpdated} from '../broadcast.js';
@@ -24,7 +23,7 @@ function rowToCall(r: any): CallRow {
     };
 }
 
-/** 创建呼叫/通知:进入 pending,8 秒后转 queued 并推送 S 端 */
+/** 创建呼叫或通知，立即入队并推送 S 端。 */
 export async function createCall(params: {
     classid: string;
     teacherId: string;
@@ -35,73 +34,42 @@ export async function createCall(params: {
     reason: string;
     location: string;
 }): Promise<CallRow> {
-    const pendingExpireAt = new Date(Date.now() + PENDING_GRACE_MS);
     const {rows} = await pool.query(
         `INSERT INTO calls (classid, teacher_id, kind, student_name, content, reason, location, teacher_name, status,
-                            pending_expire_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', $9) RETURNING *`,
+                            pushed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'queued', $9) RETURNING *`,
         [
             params.classid, params.teacherId, params.kind, params.studentName, params.content,
-            params.reason, params.location, params.teacherName, pendingExpireAt,
+            params.reason, params.location, params.teacherName, new Date(),
         ],
     );
     const call = rowToCall(rows[0]);
 
-    // 8 秒后仍为 pending 则转 queued 并推送(方案 §8.2 反悔期)
-    schedulePendingFinalize(call.id, 'pending 转 queued');
-
+    broadcastCallCreated(call);
+    broadcastQueueUpdated(call.classid);
     return call;
 }
 
-/**
- * 安排"反悔期到期"处理。
- *
- * - server:用 setTimeout 精确触发,推送最及时;
- * - serverless:边缘平台没有长驻进程,定时器不可用 —— 交由 finalizeExpiredPending
- *   在读取时懒计算(见 /api/player/sync)。两条路径都以 status='pending' 为条件,
- *   同时生效也不会重复处理。
- */
-function schedulePendingFinalize(callId: string, label: string): void {
-    if (config.runtime !== 'server') return;
-    setTimeout(() => {
-        finalizePending(callId).catch((err) => console.error(`[calls] ${label}失败:`, err));
-    }, PENDING_GRACE_MS);
-}
-
-/**
- * 反悔期懒计算:把已过期的 pending 批量转 queued 并推送。
- *
- * serverless 下这是唯一的转队路径(没有 setTimeout);server 下可作为定时器的兜底。
- * 传入 classid 时只处理该教室,供 S 端轮询时顺手推进自己的队列。
- */
-export async function finalizeExpiredPending(classid?: string): Promise<CallRow[]> {
-    const params: unknown[] = [];
-    let scope = '';
-    if (classid) {
-        params.push(classid);
-        scope = ` AND classid = $${params.length}`;
-    }
-    // 时间下界由应用层算好(D1/SQLite 没有 now())。
-    // 同一个占位符复用两次:PostgreSQL 与 SQLite 的编号参数都允许这样写。
-    params.push(new Date());
-    const nowParam = `$${params.length}`;
-
+/** 升级兼容旧版待处理呼叫。常驻服务启动时恢复全部，轮询时只恢复当前教室。 */
+export async function recoverLegacyPending(classid?: string): Promise<void> {
+    const params = classid === undefined ? [new Date()] : [new Date(), classid];
+    const scope = classid === undefined ? '' : ' AND classid = $2';
     const {rows} = await pool.query(
         `UPDATE calls
          SET status = 'queued',
-             pushed_at = ${nowParam}
-         WHERE status = 'pending'
-           AND pending_expire_at IS NOT NULL
-           AND pending_expire_at <= ${nowParam}${scope} RETURNING *`,
+             pushed_at = $1,
+             pending_expire_at = NULL
+         WHERE status = 'pending'${scope} RETURNING *`,
         params,
     );
-    const calls = rows.map(rowToCall);
-    for (const call of calls) {
-        broadcastCallCreated(call);
-        broadcastQueueUpdated(call.classid);
-    }
 
-    return calls;
+    const classrooms = new Set<string>();
+    for (const row of rows) {
+        const call = rowToCall(row);
+        broadcastCallCreated(call);
+        classrooms.add(call.classid);
+    }
+    for (const id of classrooms) broadcastQueueUpdated(id);
 }
 
 /**
@@ -129,63 +97,7 @@ export async function listCancelledSince(classid: string, since: Date | null): P
     return rows.map((r) => String(r.id));
 }
 
-/** 8 秒反悔期到期:若仍 pending,转 queued,推送 S 端与 C 端 */
-export async function finalizePending(callId: string): Promise<void> {
-    const {rows} = await pool.query(
-        `UPDATE calls
-         SET status = 'queued',
-             pushed_at = $2
-         WHERE id = $1
-           AND status = 'pending' RETURNING *`,
-        [callId, new Date()],
-    );
-    if (rows.length === 0) return; // 已被撤销或已处理
-    const call = rowToCall(rows[0]);
-    broadcastCallCreated(call);
-    broadcastQueueUpdated(call.classid);
-}
-
-/** 服务器重启恢复:扫描 pending 到期未处理的记录,批量转 queued;未到期的重设定时器 */
-export async function recoverPending(): Promise<void> {
-    // 边缘环境没有"进程启动"这一事件,也不存在定时器;
-    // 已到期的 pending 由 finalizeExpiredPending 在读取时懒计算,无需启动恢复。
-    if (config.runtime !== 'server') return;
-
-    // 已到期 -> 转 queued 并推送(时间下界应用层算好)
-    const now = new Date();
-    const {rows: expired} = await pool.query(
-        `UPDATE calls
-         SET status = 'queued',
-             pushed_at = $1
-         WHERE status = 'pending'
-           AND pending_expire_at <= $1 RETURNING *`,
-        [now],
-    );
-    for (const r of expired) {
-        const call = rowToCall(r);
-        broadcastCallCreated(call);
-        broadcastQueueUpdated(call.classid);
-    }
-    // 未到期 -> 重设定时器
-    const {rows: pending} = await pool.query(
-        `SELECT id, pending_expire_at
-         FROM calls
-         WHERE status = 'pending'
-           AND pending_expire_at > $1`,
-        [now],
-    );
-    for (const r of pending) {
-        const delay = Math.max(0, new Date(r.pending_expire_at).getTime() - Date.now());
-        setTimeout(() => {
-            finalizePending(String(r.id)).catch((err) => console.error('[calls] 恢复后 pending 转 queued 失败:', err));
-        }, delay);
-    }
-    if (expired.length || pending.length) {
-        console.log(`[calls] pending 恢复:到期 ${expired.length} 条转队列,${pending.length} 条重设定时器`);
-    }
-}
-
-/** 撤销呼叫:仅本人(pending/queued/playing);playing 时通知 S 端立即停止 */
+/** 撤销本人未完成的呼叫，并通知已接收该呼叫的播放器。 */
 export async function cancelCall(params: {
     callId: string;
     teacherId: string;
@@ -194,22 +106,19 @@ export async function cancelCall(params: {
                                      FROM calls
                                      WHERE id = $1`, [params.callId]);
     if (rows.length === 0) throw new HttpError(404, '呼叫不存在');
-    const existing = rowToCall(rows[0]);
-    if (existing.teacher_id !== params.teacherId) throw new HttpError(403, '只能撤销自己发起的呼叫');
-    if (existing.status === 'played' || existing.status === 'cancelled') {
-        throw new HttpError(409, '该呼叫已播报完成或已撤销');
-    }
+    if (rows[0].teacher_id !== params.teacherId) throw new HttpError(403, '只能撤销自己发起的呼叫');
     const {rows: updated} = await pool.query(
         `UPDATE calls
          SET status = 'cancelled',
              cancelled_at = $2
-         WHERE id = $1 RETURNING *`,
-        [params.callId, new Date()],
+         WHERE id = $1
+           AND teacher_id = $3
+           AND status IN ('pending', 'queued', 'playing') RETURNING *`,
+        [params.callId, new Date(), params.teacherId],
     );
+    if (updated.length === 0) throw new HttpError(409, '该呼叫已播报完成或已撤销');
     const call = rowToCall(updated[0]);
-    if (existing.status === 'playing') {
-        broadcastCallCancel(call); // 通知 S 端立即停止并播撤销提示音
-    }
+    broadcastCallCancel(call);
     broadcastQueueUpdated(call.classid);
     return call;
 }
@@ -223,31 +132,25 @@ export async function getCall(callId: string): Promise<CallRow> {
     return rowToCall(rows[0]);
 }
 
-/**
- * 重复播报:把已播/已撤销的历史记录重置为 pending,重新走 8 秒反悔期后入队推送。
- * 复用同一条记录(不复制数据),历史里该条的 played_at 会被清空。
- */
+/** 复用已播或已撤销的记录，立即重新入队。 */
 export async function requeueCall(callId: string): Promise<CallRow> {
-    const existing = await getCall(callId);
-    if (existing.status === 'pending' || existing.status === 'queued' || existing.status === 'playing') {
-        throw new HttpError(409, '该条已在队列中,无需重复播报');
-    }
-
-    const pendingExpireAt = new Date(Date.now() + PENDING_GRACE_MS);
     const {rows} = await pool.query(
         `UPDATE calls
-         SET status = 'pending',
-             pending_expire_at = $2,
-             pushed_at         = NULL,
+         SET status = 'queued',
+             pending_expire_at = NULL,
+             pushed_at         = $2,
              played_at         = NULL,
              cancelled_at      = NULL
-         WHERE id = $1 RETURNING *`,
-        [callId, pendingExpireAt],
+         WHERE id = $1
+           AND status IN ('played', 'cancelled') RETURNING *`,
+        [callId, new Date()],
     );
+    if (rows.length === 0) {
+        await getCall(callId);
+        throw new HttpError(409, '该条已在队列中,无需重复播报');
+    }
     const call = rowToCall(rows[0]);
-
-    schedulePendingFinalize(call.id, '重复播报转队列');
-
+    broadcastCallCreated(call);
     broadcastQueueUpdated(call.classid);
     return call;
 }

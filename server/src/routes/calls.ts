@@ -8,7 +8,7 @@ import type {CallKind, CallStatus} from '../types.js';
 export const callsRouter = new Hono<AppEnv>();
 callsRouter.use(requireTeacher);
 
-/** POST /api/calls — 创建呼叫/通知(pending 8s) */
+/** POST /api/calls — 创建呼叫或通知，立即入队 */
 callsRouter.post('/', async (c) => {
     const body: any = await c.req.json().catch(() => ({}));
     const {classid, kind: rawKind, student_name, reason, location, content} = body ?? {};
@@ -50,7 +50,7 @@ callsRouter.delete('/:id', async (c) => {
     return c.json({call});
 });
 
-/** POST /api/calls/:id/requeue — 重复播报(把历史记录重新入队,走 8 秒反悔期) */
+/** POST /api/calls/:id/requeue — 将历史记录立即重新入队 */
 callsRouter.post('/:id/requeue', async (c) => {
     const id = c.req.param('id');
     const existing = await getCall(id);

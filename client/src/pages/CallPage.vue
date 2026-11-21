@@ -23,10 +23,6 @@ const locationPresets = ref<string[]>([]);
 const showConfirm = ref(false);
 const submitting = ref(false);
 
-// 8 秒反悔期
-const pendingCall = ref<{ id: string; countdown: number } | null>(null);
-let countdownTimer: ReturnType<typeof setInterval> | null = null;
-
 const classroom = computed(() => currentClassroom.value);
 const hasClassroom = computed(() => !!classroom.value);
 const hasMultipleRooms = computed(() => (store.teacher?.classrooms.length ?? 0) > 1);
@@ -62,6 +58,7 @@ onMounted(loadPresets);
 watch(() => classroom.value?.classid, loadPresets);
 
 function openConfirm() {
+  if (submitting.value) return;
   if (!classroom.value) {
     toast('尚未授权教室,请联系电教管理员', 'error');
     return;
@@ -79,6 +76,7 @@ function openConfirm() {
 }
 
 async function doCall() {
+  if (submitting.value) return;
   submitting.value = true;
   const isNotice = mode.value === 'notice';
   const what = isNotice ? '通知' : '呼叫';
@@ -93,55 +91,19 @@ async function doCall() {
           reason: reason.value === '无' ? '' : reason.value,
           location: location.value,
         };
-    const res = await api<{ call: { id: string }; classroom_online: boolean }>('/api/calls', {
+    const res = await api<{ classroom_online: boolean }>('/api/calls', {
       method: 'POST',
       body,
       kind: 'teacher',
     });
     showConfirm.value = false;
     if (isNotice) noticeContent.value = '';
-    // 进入 5 秒反悔期
-    pendingCall.value = {id: res.call.id, countdown: 5};
     if (!res.classroom_online) toast(`教室当前不在线,${what}已入队`, 'info');
-    else toast(`${what}已提交`, 'success');
-    startCountdown();
+    else toast(`${what}已入队`, 'success');
   } catch (e: any) {
     toast(e.message ?? '发送失败', 'error');
   } finally {
     submitting.value = false;
-  }
-}
-
-function startCountdown() {
-  stopCountdown();
-  countdownTimer = setInterval(() => {
-    if (!pendingCall.value) return;
-    pendingCall.value.countdown -= 1;
-    if (pendingCall.value.countdown <= 0) {
-      stopCountdown();
-      pendingCall.value = null;
-      // 反悔期结束,呼叫已入队
-    }
-  }, 1000);
-}
-
-function stopCountdown() {
-  if (countdownTimer) {
-    clearInterval(countdownTimer);
-    countdownTimer = null;
-  }
-}
-
-async function undoCall() {
-  if (!pendingCall.value) return;
-  const id = pendingCall.value.id;
-  stopCountdown();
-  pendingCall.value = null;
-  try {
-    await api(`/api/calls/${id}`, {method: 'DELETE', kind: 'teacher'});
-    toast('已撤销,未进入队列', 'info');
-  } catch (e: any) {
-    toast(e.message ?? '撤销失败', 'error');
   }
 }
 </script>
@@ -169,18 +131,6 @@ async function undoCall() {
         <div class="caption">请联系电教管理员为你的账号授权教室后再使用</div>
       </div>
     </div>
-
-    <!-- 8 秒反悔期横幅 -->
-    <Transition name="banner">
-      <div v-if="pendingCall" class="pending-banner">
-        <i class="fa-solid fa-hourglass-half fa-spin"/>
-        <div class="pending-text">
-          <div class="pending-title">已提交</div>
-          <div class="pending-sub">{{ pendingCall.countdown }} 秒后可进入队列</div>
-        </div>
-        <button class="undo-btn" @click="undoCall">撤销</button>
-      </div>
-    </Transition>
 
     <!-- 消息格式切换 -->
     <div class="msg-switch">
@@ -233,9 +183,9 @@ async function undoCall() {
     </div>
 
     <div class="call-btn-wrap">
-      <button :disabled="!!pendingCall || !hasClassroom" class="btn btn-primary call-btn" @click="openConfirm">
+      <button :disabled="submitting || !hasClassroom" class="btn btn-primary call-btn" @click="openConfirm">
         <i :class="mode === 'call' ? 'fa-solid fa-bullhorn' : 'fa-solid fa-paper-plane'"/>
-        {{ pendingCall ? '发送中…' : (mode === 'call' ? '呼叫' : '发送通知') }}
+        {{ mode === 'call' ? '呼叫' : '发送通知' }}
       </button>
     </div>
 
@@ -276,7 +226,7 @@ async function undoCall() {
         </template>
       </div>
       <template #footer>
-        <button class="btn btn-secondary" @click="showConfirm = false">取消</button>
+        <button :disabled="submitting" class="btn btn-secondary" @click="showConfirm = false">取消</button>
         <button :disabled="submitting" class="btn btn-primary" @click="doCall">
           {{ submitting ? '提交中…' : (mode === 'call' ? '确认呼叫' : '确认发送') }}
         </button>
@@ -409,41 +359,6 @@ async function undoCall() {
   border-radius: 14px;
 }
 
-.pending-banner {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 12px 16px 0;
-  padding: 14px 16px;
-  border-radius: var(--radius-md);
-  background: rgba(10, 132, 255, 0.12);
-  color: var(--blue);
-}
-
-.pending-title {
-  font-weight: 600;
-  font-size: 15px;
-}
-
-.pending-sub {
-  font-size: 13px;
-  opacity: 0.8;
-}
-
-.undo-btn {
-  margin-left: auto;
-  background: #fff;
-  color: var(--red);
-  font-weight: 600;
-  padding: 8px 16px;
-  border-radius: 999px;
-  flex-shrink: 0;
-}
-
-.undo-btn:active {
-  transform: scale(0.95);
-}
-
 .confirm-body {
   padding-top: 8px;
 }
@@ -475,14 +390,5 @@ async function undoCall() {
 
 .confirm-label {
   color: var(--text-tertiary);
-}
-
-.banner-enter-active, .banner-leave-active {
-  transition: all 300ms var(--spring);
-}
-
-.banner-enter-from, .banner-leave-to {
-  opacity: 0;
-  transform: translateY(-10px);
 }
 </style>

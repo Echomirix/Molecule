@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import {computed, onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {onBeforeUnmount, onMounted, ref, watch} from 'vue';
 import {api} from '../lib/api';
 import {getQueuePollMs} from '../lib/prefs';
 import {currentClassroom, store} from '../lib/store';
@@ -23,7 +23,7 @@ const items = ref<Call[]>([]);
 const loading = ref(true);
 
 const statusText: Record<string, string> = {
-  pending: '反悔中', queued: '待播', playing: '播放中',
+  pending: '待入队', queued: '待播', playing: '播放中',
 };
 
 /** @param silent 轮询兜底调用时为 true:失败不弹 toast,避免弱网时刷屏 */
@@ -82,8 +82,6 @@ watch(() => currentClassroom.value?.classid, () => {
   loading.value = true;
   load();
 });
-
-const hasPending = computed(() => items.value.some((i) => i.status === 'pending'));
 </script>
 
 <template>
@@ -117,7 +115,7 @@ const hasPending = computed(() => items.value.some((i) => i.status === 'pending'
             <span class="caption">{{ c.teacher_name }} · {{ fmt(c.created_at) }}</span>
           </div>
         </div>
-        <button v-if="isMine(c) && c.status !== 'pending'" class="cancel-btn" @click="cancel(c)">
+        <button v-if="isMine(c)" class="cancel-btn" @click="cancel(c)">
           撤销
         </button>
       </div>

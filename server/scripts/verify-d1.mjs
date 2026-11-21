@@ -125,14 +125,14 @@ check('UPDATE ... RETURNING(状态机到处在用)', () => {
 });
 
 check('多占位符复用(置 pushed_at 与比较用同一个时间点)', () => {
-    // finalizeExpiredPending 就是这种写法:$n 同时用作写入值和比较下界
+    // 同一个编号参数可以同时用于写入与比较。
     const now = new Date().toISOString();
-    db.prepare('INSERT INTO calls (classid, status, pending_expire_at) VALUES (?, ?, ?)')
-        .run('c1', 'pending', '2026-01-01T00:00:00.000Z');
+    db.prepare('INSERT INTO calls (classid, status, pushed_at) VALUES (?, ?, ?)')
+        .run('c1', 'playing', '2026-01-01T00:00:00.000Z');
     const rows = db.prepare(
         `UPDATE calls
          SET status = 'queued', pushed_at = ?1
-         WHERE status = 'pending' AND pending_expire_at <= ?1
+         WHERE status = 'playing' AND pushed_at <= ?1
          RETURNING pushed_at`,
     ).all(now);
     eq(rows.length, 1, '应转队一条');

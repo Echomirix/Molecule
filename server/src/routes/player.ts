@@ -1,7 +1,7 @@
 import {Hono} from 'hono';
 import {HttpError} from '../middleware.js';
 import {ensureClassroom} from '../services/classrooms.js';
-import {finalizeExpiredPending, listCancelledSince, listQueued, markPlayed, markPlaying} from '../services/calls.js';
+import {listCancelledSince, listQueued, markPlayed, markPlaying, recoverLegacyPending} from '../services/calls.js';
 import {takePendingCommands} from '../services/playerCommands.js';
 import {touchClassroom} from '../services/presence.js';
 
@@ -36,8 +36,7 @@ playerRouter.get('/sync', async (c) => {
 
     await ensureClassroom(classid);
 
-    // 反悔期懒计算:边缘环境没有定时器,过期的 pending 在这里推进为 queued
-    await finalizeExpiredPending(classid);
+    await recoverLegacyPending(classid);
 
     const [queue, cancelled, commands] = await Promise.all([
         listQueued(classid),

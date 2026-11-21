@@ -96,7 +96,7 @@ docker compose up -d --build
 
 - 中心服务器中转,教师可用手机流量访问(非仅局域网)
 - 教师身份认证 + 电教后台授权(教师 ↔ 教室多对多),扫码绑定 teacher_token 永久有效
-- 呼叫生命周期:`pending`(8s 反悔期)→ `queued` → `playing` → `played`/`cancelled`
+- 呼叫生命周期：提交后直接进入 `queued` → `playing` → `played`/`cancelled`；旧版 `pending` 记录由服务器恢复入队
 - 队列权威在服务器,S 端只是播放器,断网/重启不丢队列
 - S 端集成 ClassIsland 官方 IPC 获取上下课时间
 - 播放状态机：上课静默排队，下课按设置确认与缓冲，课间逐条播报，放学自动播完

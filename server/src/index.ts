@@ -10,7 +10,7 @@ import {PgDriver} from './db/pg.js';
 import {config, HISTORY_RETENTION_DAYS, PLAYING_TIMEOUT_MS} from './config.js';
 import {createApp} from './app.js';
 import {attachWebSocket, startHeartbeat} from './ws.js';
-import {cleanupHistory, recoverPending, recoverPlayingTimeout} from './services/calls.js';
+import {cleanupHistory, recoverLegacyPending, recoverPlayingTimeout} from './services/calls.js';
 import {cleanupPlayerCommands} from './services/playerCommands.js';
 import {ensureSchema} from './schema.js';
 import {ensureInitialAdmin} from './bootstrap.js';
@@ -92,8 +92,7 @@ async function start(): Promise<void> {
 
     await ensureInitialAdmin();
 
-    // 启动时恢复 pending / playing 状态
-    await recoverPending();
+    await recoverLegacyPending();
 
     // WS 心跳:定期 Ping 并断开半开连接(原本 startHeartbeat 从未被调用,
     // 导致 S 端"莫名离线"后仍被算作在线、推送静默丢失)

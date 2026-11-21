@@ -24,7 +24,7 @@ const filterClassroom = ref('');
 const filterTeacher = ref('');
 
 const statusText: Record<string, string> = {
-  pending: '反悔中', queued: '待播', playing: '播放中', played: '已播', cancelled: '已撤销',
+  pending: '待入队', queued: '待播', playing: '播放中', played: '已播', cancelled: '已撤销',
 };
 
 async function load() {

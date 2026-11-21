@@ -13,10 +13,10 @@ const env: Record<string, string | undefined> =
 
 /**
  * 运行形态:
- * - server     常驻进程(Node)。启用 WebSocket、setTimeout/setInterval;在线判定用持久化时间戳。
+ * - server     常驻进程(Node)。启用 WebSocket 和定时任务，在线判定用持久化时间戳。
  * - serverless 边缘平台(Cloudflare Workers 等)。请求级执行环境,无法持有长连接 ——
- *              不启用 WebSocket,S 端改走 /api/player/sync 轮询;反悔期由定时器改为读取时懒计算。
- * 两种形态共用同一套 REST 接口、状态机与数据访问代码,仅这三处行为分支。
+ *              不启用 WebSocket，S 端改走 /api/player/sync 轮询。
+ * 两种形态共用同一套 REST 接口、状态机与数据访问代码。
  */
 export type Runtime = 'server' | 'serverless';
 
@@ -55,7 +55,6 @@ export const config: Config = {
 };
 
 // 业务常量(与方案 §8.2 等对应)
-export const PENDING_GRACE_MS = 8_000; // 8 秒反悔期
 export const PLAYING_TIMEOUT_MS = 30_000; // playing 30 秒未确认 -> 回退 queued
 export const HISTORY_RETENTION_DAYS = 30; // 历史保留 30 天
 export const BIND_CODE_TTL_MS = 5 * 60_000; // 绑定码 5 分钟有效

@@ -12,6 +12,7 @@
  *
  * 脚本会在末尾删除自己写入的测试数据,不留痕迹。
  */
+import assert from 'node:assert/strict';
 import {closeDb, pool, setDbDriver} from '../dist/db.js';
 import {PgDriver} from '../dist/db/pg.js';
 import * as presence from '../dist/services/presence.js';
@@ -73,7 +74,10 @@ const created = await step('createCall', () => calls.createCall({
 }));
 const callId = created?.id;
 
-await step('finalizePending', () => calls.finalizePending(callId));
+await step('新呼叫立即入队', async () => {
+    assert.equal(created?.status, 'queued');
+    assert.ok(created.pushed_at);
+});
 await step('listQueue', () => calls.listQueue(CLASSID));
 await step('listQueued', () => calls.listQueued(CLASSID));
 await step('markPlaying', () => calls.markPlaying(callId, CLASSID));
@@ -94,9 +98,13 @@ await step('listCalls(单值 status)', () => calls.listCalls({
 }));
 await step('listCalls(无 status)', () => calls.listCalls({classid: CLASSID, page: 1, pageSize: 10}));
 
-await step('requeueCall', () => calls.requeueCall(callId));
-await step('finalizeExpiredPending(按教室)', () => calls.finalizeExpiredPending(CLASSID));
-await step('finalizeExpiredPending(全部)', () => calls.finalizeExpiredPending());
+await step('历史呼叫立即重新入队', async () => {
+    const requeued = await calls.requeueCall(callId);
+    assert.equal(requeued.status, 'queued');
+    assert.ok(requeued.pushed_at);
+});
+await step('recoverLegacyPending(按教室)', () => calls.recoverLegacyPending(CLASSID));
+await step('recoverLegacyPending(全部)', () => calls.recoverLegacyPending());
 await step('resetPlayingOnConnect', () => calls.resetPlayingOnConnect(CLASSID));
 
 // 撤销:覆盖 cancelled_at 与 listCancelledSince 的时间下界
@@ -127,7 +135,6 @@ await step('cancelCall 非本人应失败', async () => {
 console.log('== 定时任务用到的语句 ==');
 await step('recoverPlayingTimeout', () => calls.recoverPlayingTimeout());
 await step('cleanupHistory', () => calls.cleanupHistory());
-await step('recoverPending', () => calls.recoverPending());
 
 console.log('== S 端指令队列(playerCommands)==');
 await step('enqueuePlayerCommand', () => playerCommands.enqueuePlayerCommand(CLASSID, 'dismiss'));

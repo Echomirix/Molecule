@@ -48,7 +48,7 @@ export function createApp(opts: AppOptions = {}): Hono<AppEnv> {
     app.route('/api/students', studentsRouter);
     app.route('/api/presets', presetsRouter);
     app.route('/api/classrooms', classroomsRouter);
-    app.route('/api/player', playerRouter); // S 端轮询通道(边缘模式;WS 模式不使用)
+    app.route('/api/player', playerRouter); // 教室播报端轮询通道(边缘模式;WS 模式不使用)
     app.route('/api/admin', adminRouter);
 
     // 健康检查

@@ -136,7 +136,7 @@ console.log('== 定时任务用到的语句 ==');
 await step('recoverPlayingTimeout', () => calls.recoverPlayingTimeout());
 await step('cleanupHistory', () => calls.cleanupHistory());
 
-console.log('== S 端指令队列(playerCommands)==');
+console.log('== 教室播报端指令队列(playerCommands)==');
 await step('enqueuePlayerCommand', () => playerCommands.enqueuePlayerCommand(CLASSID, 'dismiss'));
 await step('takePendingCommands', () => playerCommands.takePendingCommands(CLASSID));
 await step('cleanupPlayerCommands', () => playerCommands.cleanupPlayerCommands());

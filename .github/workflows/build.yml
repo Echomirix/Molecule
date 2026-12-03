@@ -1,8 +1,8 @@
 name: build
 
 # 提交 / PR / 手动触发时自动构建,产出两个可直接分发的包:
-#   server    —— Node 服务 + C 端与电教后台前端(server 启动即托管 client 构建产物)
-#   s-client  —— Windows 端教室播放器(win-x64 自包含单文件)
+#   server    —— Node 服务 + 教师端与管理后台前端(server 启动即托管 teacher 构建产物)
+#   player  —— Windows 端教室播放器(win-x64 自包含单文件)
 on:
   push:
     branches: [main, master]
@@ -18,9 +18,9 @@ permissions:
   contents: read
 
 jobs:
-  # ---------------------------- server(含 client 前端) ----------------------------
+  # ---------------------------- server(含 teacher 前端) ----------------------------
   server:
-    name: server(含 client 前端)
+    name: server(含 teacher 前端)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -34,12 +34,12 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: |
-            client/package-lock.json
+            teacher/package-lock.json
             server/package-lock.json
 
       # vite outDir = ../server/public,所以必须先构建前端,server 才能托管到最新页面
-      - name: 构建 client(产物输出到 server/public)
-        working-directory: client
+      - name: 构建 teacher(产物输出到 server/public)
+        working-directory: teacher
         run: |
           npm ci
           npm run build
@@ -83,14 +83,14 @@ jobs:
 
           目录内容:
             dist/            Node 服务(已编译,入口 index.js;另有 worker.js 供边缘模式)
-            public/          C 端 PWA 与电教后台前端(vite 构建产物)
+            public/          教师端 PWA 与管理后台前端(vite 构建产物)
             src/schema.sql   数据库表结构(PostgreSQL)
             migrations/      D1 建表脚本(SQLite,边缘模式用)
             node_modules/    生产依赖
             .env.example     环境变量样例
 
           可选:部署到 Cloudflare Workers(边缘模式,不需要自己维护服务器)
-            Worker 与静态前端同域,前端无需改动;S 端改走 /api/player/sync 轮询。
+            Worker 与静态前端同域,前端无需改动;教室播报端改走 /api/player/sync 轮询。
             步骤见仓库根目录 server/wrangler.toml 顶部的注释(建 D1 → 应用迁移 →
             设置 ADMIN_TOKEN_SECRET → wrangler deploy),也可直接用
             .github/workflows/deploy-worker.yml 自动部署。
@@ -103,8 +103,8 @@ jobs:
             3. 启动:npm start(等价于 node dist/index.js)
                首次启动会自动应用表结构(幂等),无需手工迁移
             4. 访问:
-                 http://<主机>:3000         C 端(教师端,手机浏览器打开)
-                 http://<主机>:3000/admin   电教后台
+                 http://<主机>:3000         教师端(教师端,手机浏览器打开)
+                 http://<主机>:3000/admin   管理后台
 
           注意事项:
             - 首次启动会用 ADMIN_INIT_USER / ADMIN_INIT_PASS 创建管理员,请及时修改默认口令
@@ -113,7 +113,7 @@ jobs:
               不授予普通角色 CREATE),请用超级用户执行:
                 GRANT CREATE ON SCHEMA public TO <数据库账号>;
               或由 DBA 迁移好表结构后在 .env 设 AUTO_MIGRATE=0
-            - S 端需在设置窗口里填写本服务器地址(ws://<主机>:3000)
+            - 教室播报端需在设置窗口里填写本服务器地址(ws://<主机>:3000)
           EOF
           ls -la publish/server
 
@@ -125,9 +125,9 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
-  # ---------------------------- s-client(Windows 端) ----------------------------
-  s-client:
-    name: s-client(Windows)
+  # ---------------------------- player(Windows 端) ----------------------------
+  player:
+    name: player(Windows)
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -139,16 +139,16 @@ jobs:
         with:
           dotnet-version: '8.0.x'
           cache: true
-          cache-dependency-path: s-client/SClient.csproj
+          cache-dependency-path: player/Player.csproj
 
       # csproj 已设 PublishSingleFile / SelfContained / RuntimeIdentifier=win-x64,
       # 这里显式声明一遍是为了让 workflow 自身可读;-o 直接输出到发布目录,省去复制
       - name: 发布 win-x64 自包含单文件
-        run: dotnet publish s-client/SClient.csproj -c Release -r win-x64 --self-contained true -o publish/s-client
+        run: dotnet publish player/Player.csproj -c Release -r win-x64 --self-contained true -o publish/player
 
-      - name: 上传 s-client 产物
+      - name: 上传 player 产物
         uses: actions/upload-artifact@v4
         with:
-          name: s-client
-          path: publish/s-client
+          name: player
+          path: publish/player
           if-no-files-found: error

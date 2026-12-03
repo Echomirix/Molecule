@@ -6,7 +6,7 @@ import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const serverDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const clientDir = resolve(serverDir, '..', 'client');
+const teacherDir = resolve(serverDir, '..', 'teacher');
 
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const useShell = process.platform === 'win32';
@@ -70,4 +70,4 @@ process.on('SIGTERM', () => shutdown(0));
 
 console.log('[dev] 正在启动服务器(tsx watch)与前端(Vite dev server)...');
 start('server', ['run', 'dev:server'], serverDir, {DEV: '1'});
-start('client', ['run', 'dev', '--', '--port', clientPort, '--strictPort'], clientDir);
+start('teacher', ['run', 'dev', '--', '--port', clientPort, '--strictPort'], teacherDir);

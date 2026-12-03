@@ -2,10 +2,10 @@ import {pool} from '../db.js';
 import {S_ONLINE_WINDOW_MS} from '../config.js';
 
 /**
- * S 端在线状态(持久化)。
+ * 教室播报端在线状态(持久化)。
  *
  * 原实现是 wsHub 里的内存连接注册表,只在 WebSocket 模式下成立 —— 进程内有连接即在线。
- * 边缘/轮询模式下 S 端没有长连接,"最近一次拉取时间"才是它存在的依据;而且内存状态
+ * 边缘/轮询模式下 教室播报端没有长连接,"最近一次拉取时间"才是它存在的依据;而且内存状态
  * 在 Serverless 中根本不复存在。因此统一改为 classrooms.last_seen_at:
  * 两种模式共用一套判定,也顺带让服务端具备横向扩容的能力。
  *
@@ -21,7 +21,7 @@ function onlineThreshold(): Date {
     return new Date(Date.now() - S_ONLINE_WINDOW_MS);
 }
 
-/** 刷新 S 端活跃时间(WebSocket 建连/心跳、轮询拉取时调用) */
+/** 刷新 教室播报端活跃时间(WebSocket 建连/心跳、轮询拉取时调用) */
 export async function touchClassroom(classid: string): Promise<void> {
     await pool.query(`UPDATE classrooms
                       SET last_seen_at = $2

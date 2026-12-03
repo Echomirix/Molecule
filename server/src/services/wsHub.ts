@@ -3,9 +3,9 @@ import type {Broadcaster} from '../broadcast.js';
 import {pool} from '../db.js';
 
 // ---- 连接注册表 ----
-// S 端:一个教室一个(或多)连接
+// 教室播报端:一个教室一个(或多)连接
 const sClients = new Map<string, Set<WebSocket>>();
-// C 端:一个教师多设备连接
+// 教师端:一个教师多设备连接
 const cClients = new Map<string, Set<WebSocket>>();
 
 export function registerS(classid: string, ws: WebSocket): void {
@@ -35,7 +35,7 @@ export function unregisterC(teacherId: string, ws: WebSocket): void {
 }
 
 // 在线判定已迁至 services/presence.ts(基于 classrooms.last_seen_at 的持久化判定):
-// 轮询模式下 S 端没有长连接,内存注册表无法体现其存在;Serverless 环境更没有进程内存可用。
+// 轮询模式下 教室播报端没有长连接,内存注册表无法体现其存在;Serverless 环境更没有进程内存可用。
 // 下面的 sClients 仍用于 WebSocket 推送,但不再作为"是否在线"的依据。
 
 function send(ws: WebSocket, msg: unknown): void {

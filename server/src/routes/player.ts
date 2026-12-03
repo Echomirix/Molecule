@@ -13,7 +13,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /**
  * GET /api/player/sync?classid=&since=
  *
- * S 端在"边缘 / 轮询模式"下的唯一拉取入口:把原 WebSocket 的四种下行
+ * 教室播报端在"边缘 / 轮询模式"下的唯一拉取入口:把原 WebSocket 的四种下行
  * (call.created / call.cancel / queue.sync / player.command)合并为一次请求。
  *
  *   queue     当前待播列表(全量对账,替代 queue.sync 与 call.created)
@@ -56,7 +56,7 @@ playerRouter.get('/sync', async (c) => {
 /**
  * GET /api/player/ping?classid= — 极轻量保活
  *
- * 用途:S 端在"待机"期间(如上课中,见设置里的"仅课间轮询")不拉取任何数据,
+ * 用途:教室播报端在"待机"期间(如上课中,见设置里的"仅课间轮询")不拉取任何数据,
  * 但仍需定期刷新在线时间 —— 否则教师端会把这个教室显示成"离线",而它其实只是待机。
  * 不做任何查询,只更新 last_seen_at。
  */
@@ -68,7 +68,7 @@ playerRouter.get('/ping', async (c) => {
 });
 
 /**
- * POST /api/player/report — S 端上报播放状态(轮询模式)
+ * POST /api/player/report — 教室播报端上报播放状态(轮询模式)
  * body: { classid, call_id, event: 'playing' | 'played' }
  *
  * WebSocket 模式下这两个事件走上行消息(见 ws.ts 的 handleSMessage),
@@ -87,7 +87,7 @@ playerRouter.post('/report', async (c) => {
         throw new HttpError(400, "event 必须是 'playing' 或 'played'");
     }
 
-    // 上报本身也是 S 端"活着"的证据(与 sync 一样刷新在线时间)
+    // 上报本身也是 教室播报端"活着"的证据(与 sync 一样刷新在线时间)
     await touchClassroom(classid);
 
     if (event === 'playing') await markPlaying(callId, classid);

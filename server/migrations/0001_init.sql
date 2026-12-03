@@ -112,8 +112,8 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
--- 面向 S 端的指令队列(dismiss=确认下课 / on_class=确认上课)。
--- 常驻模式靠 WebSocket 推送;边缘模式没有推送通道,必须落库由 S 端拉取,
+-- 面向 教室播报端的指令队列(dismiss=确认下课 / on_class=确认上课)。
+-- 常驻模式靠 WebSocket 推送;边缘模式没有推送通道,必须落库由 教室播报端拉取,
 -- 拉取时标记 delivered_at 作为回执。
 CREATE TABLE IF NOT EXISTS player_commands (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,

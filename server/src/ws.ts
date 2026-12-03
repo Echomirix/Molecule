@@ -8,8 +8,8 @@ import {touchClassroom} from './services/presence.js';
 
 /**
  * WebSocket 中转:
- *  - C 端连接:  /ws?token=<teacher_token>   鉴权后按教师注册,接收队列推送
- *  - S 端连接:  /ws?classid=<classid>       校验教室存在后按教室注册,接收 call.created/cancel
+ *  - 教师端连接:  /ws?token=<teacher_token>   鉴权后按教师注册,接收队列推送
+ *  - 教室播报端连接:  /ws?classid=<classid>       校验教室存在后按教室注册,接收 call.created/cancel
  */
 export function attachWebSocket(server: Server): WebSocketServer {
     const wss = new WebSocketServer({noServer: true});
@@ -58,7 +58,7 @@ export function attachWebSocket(server: Server): WebSocketServer {
 
 function handleSUpgrade(req: IncomingMessage, socket: any, head: Buffer, classid: string, wss: WebSocketServer): void {
     void (async () => {
-        // 校验 classid 为合法 UUID;不存在则自动注册(S 端首次连接即登记教室)
+        // 校验 classid 为合法 UUID;不存在则自动注册(教室播报端首次连接即登记教室)
         if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(classid)) {
             socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
             socket.destroy();
@@ -130,7 +130,7 @@ async function handleSMessage(ws: WebSocket, classid: string, data: any): Promis
             await markPlayed(String(msg.call_id), classid);
             break;
         case 'player.status':
-            // S 端 30 秒心跳:刷新在线时间。
+            // 教室播报端 30 秒心跳:刷新在线时间。
             // 在线判定已从内存连接注册表改为 classrooms.last_seen_at,
             // 因此这里必须落库 —— 否则只有轮询模式能体现在线,WS 模式反而判为离线。
             await touchClassroom(classid);
@@ -144,7 +144,7 @@ function handleCConnection(ws: WebSocket, teacherId: string): void {
     registerC(teacherId, ws);
     ws.on('close', () => unregisterC(teacherId, ws));
     ws.on('error', () => unregisterC(teacherId, ws));
-    // C 端只接收推送,不处理上行(除心跳 pong)
+    // 教师端只接收推送,不处理上行(除心跳 pong)
     ws.on('message', (data) => {
         try {
             const msg = JSON.parse(data.toString());
@@ -159,7 +159,7 @@ function handleCConnection(ws: WebSocket, teacherId: string): void {
  *
  * 半开连接(TCP 已断但进程收不到 close,常见于 NAT 超时、代理/防火墙静默丢包、
  * 网线被拔)只能靠这个发现 —— 否则连接会一直留在 wsHub 注册表里,推送发不出去;
- * 同时 S 端的 last_seen_at 也不再刷新,在线判定(services/presence.ts)会把它判为离线。
+ * 同时 教室播报端的 last_seen_at 也不再刷新,在线判定(services/presence.ts)会把它判为离线。
  *
  * 必须在 attachWebSocket 返回后、连接建立前启动(connect 监听已在 attachWebSocket 里挂好)。
  */

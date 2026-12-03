@@ -23,7 +23,7 @@ function rowToCall(r: any): CallRow {
     };
 }
 
-/** 创建呼叫或通知，立即入队并推送 S 端。 */
+/** 创建呼叫或通知，立即入队并推送 教室播报端。 */
 export async function createCall(params: {
     classid: string;
     teacherId: string;
@@ -73,7 +73,7 @@ export async function recoverLegacyPending(classid?: string): Promise<void> {
 }
 
 /**
- * S 端轮询:since 之后被撤销的呼叫 id。
+ * 教室播报端轮询:since 之后被撤销的呼叫 id。
  *
  * 用途是让"正在播报的那条"在撤销后停下 —— WebSocket 模式下靠 call.cancel 推送,
  * 轮询模式下这是唯一的发现途径。since 为空(首次同步)时只回看最近 5 分钟,
@@ -210,7 +210,7 @@ export async function listQueue(classid: string): Promise<CallRow[]> {
     return rows.map(rowToCall);
 }
 
-/** S 端拉取待播(queued)列表补播 */
+/** 教室播报端拉取待播(queued)列表补播 */
 export async function listQueued(classid: string): Promise<CallRow[]> {
     const {rows} = await pool.query(
         `SELECT *
@@ -223,7 +223,7 @@ export async function listQueued(classid: string): Promise<CallRow[]> {
     return rows.map(rowToCall);
 }
 
-/** S 端上报:开始播报某条 */
+/** 教室播报端上报:开始播报某条 */
 export async function markPlaying(callId: string, classid: string): Promise<void> {
     await pool.query(
         `UPDATE calls
@@ -236,13 +236,13 @@ export async function markPlaying(callId: string, classid: string): Promise<void
     broadcastQueueUpdated(classid);
 }
 
-/** S 端上报:播报完成 */
+/** 教室播报端上报:播报完成 */
 export async function markPlayed(callId: string, classid: string): Promise<void> {
     // 条件放宽到 ('playing','queued'):
-    // S 端的 call.playing 上报可能因 WebSocket 未就绪而丢失(ServerClient 会静默返回),
+    // 教室播报端的 call.playing 上报可能因 WebSocket 未就绪而丢失(ServerClient 会静默返回),
     // 此时服务端仍认为该条是 queued。若这里严格要求 status='playing',
     // 播完的呼叫就既不更新也不广播,永远停在"待播" —— 这正是"队列不更新,
-    // 只有发下一条广播时才刷新"的成因。S 端明确报了 played,就应当落库并广播。
+    // 只有发下一条广播时才刷新"的成因。教室播报端明确报了 played,就应当落库并广播。
     const {rows} = await pool.query(
         `UPDATE calls
          SET status = 'played',
@@ -255,7 +255,7 @@ export async function markPlayed(callId: string, classid: string): Promise<void>
     if (rows.length > 0) broadcastQueueUpdated(rows[0].classid);
 }
 
-/** S 端上线:重置该教室所有 playing -> queued(防崩溃遗留卡死) */
+/** 教室播报端上线:重置该教室所有 playing -> queued(防崩溃遗留卡死) */
 export async function resetPlayingOnConnect(classid: string): Promise<void> {
     const {rowCount} = await pool.query(
         `UPDATE calls
@@ -264,7 +264,7 @@ export async function resetPlayingOnConnect(classid: string): Promise<void> {
            AND status = 'playing'`,
         [classid],
     );
-    // 播放中的条目被退回队列,C 端显示也要跟着变
+    // 播放中的条目被退回队列,教师端显示也要跟着变
     if ((rowCount ?? 0) > 0) broadcastQueueUpdated(classid);
 }
 
@@ -280,7 +280,7 @@ export async function recoverPlayingTimeout(): Promise<number> {
         // 30 秒前的时间点,应用层算好(D1/SQLite 没有 now() - interval)
         [new Date(Date.now() - 30_000)],
     );
-    // 回退会让条目重新出现在 C 端队列里,逐教室广播
+    // 回退会让条目重新出现在 教师端队列里,逐教室广播
     for (const r of rows) broadcastQueueUpdated(r.classid);
     return rows.length;
 }

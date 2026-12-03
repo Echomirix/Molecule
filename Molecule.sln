@@ -3,11 +3,11 @@ Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
-Project("{54A90642-561A-4BB1-A94E-469ADEE60C69}") = "client", "client\client.esproj", "{6141C030-E40A-4DBF-A50A-44487D22B4CE}"
+Project("{54A90642-561A-4BB1-A94E-469ADEE60C69}") = "teacher", "teacher\teacher.esproj", "{6141C030-E40A-4DBF-A50A-44487D22B4CE}"
 EndProject
 Project("{54A90642-561A-4BB1-A94E-469ADEE60C69}") = "server", "server\server.esproj", "{3F33B6FF-4325-4F2A-82F4-8F62772F9A77}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SClient", "s-client\SClient.csproj", "{817B052D-945E-4811-AD63-EDDB17DA7CEE}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "player", "player\Player.csproj", "{817B052D-945E-4811-AD63-EDDB17DA7CEE}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

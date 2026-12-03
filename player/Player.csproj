@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>WinExe</OutputType>
+        <!-- 带 TargetPlatformVersion 才能引用 WinRT 投影,用于发送 Windows 原生 Toast(Windows.UI.Notifications) -->
+        <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <ApplicationManifest>app.manifest</ApplicationManifest>
+        <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+        <AssemblyName>ClassCallDisplay</AssemblyName>
+        <RootNamespace>Molecule.Player</RootNamespace>
+        <!-- 应用图标(exe / 任务栏 / 原生通知都取它):多尺寸 ico,由 teacher/public/icon-512.png 生成 -->
+        <ApplicationIcon>Assets/app.ico</ApplicationIcon>
+        <PublishSingleFile>true</PublishSingleFile>
+        <SelfContained>true</SelfContained>
+        <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+        <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+        <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+        <SupportedOSPlatformVersion>7.0</SupportedOSPlatformVersion>
+        <NoWarn>$(NoWarn);CA1416</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- 窗口图标与托盘图标(Avalonia 资源:avares://ClassCallDisplay/Assets/app.png) -->
+        <AvaloniaResource Include="Assets/app.png" />
+        <AvaloniaResource Include="Assets/speech-preview.wav" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Avalonia" Version="11.1.3" />
+        <PackageReference Include="Avalonia.Desktop" Version="11.1.3" />
+        <PackageReference Include="Avalonia.Themes.Fluent" Version="11.1.3" />
+        <PackageReference Include="Avalonia.Fonts.Inter" Version="11.1.3" />
+        <PackageReference Include="ClassIsland.Shared.Ipc" Version="1.5.0.0" />
+        <PackageReference Include="NAudio" Version="2.2.1" />
+        <PackageReference Include="QRCoder" Version="1.8.0" />
+        <PackageReference Include="System.Speech" Version="9.0.0" />
+    </ItemGroup>
+
+</Project>

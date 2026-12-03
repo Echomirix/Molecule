@@ -18,7 +18,7 @@ compatibility_date = "2026-09-01"
 # nodejs_compat 让 process.env 可用,从而读到下面的 [vars] 与上面的 secrets
 compatibility_flags = ["nodejs_compat"]
 
-# 前端构建产物(C 端 + 电教后台)。client 构建输出到 server/public。
+# 前端构建产物(教师端 + 管理后台)。client 构建输出到 server/public。
 # 带 binding 才能在代码里通过 env.ASSETS.fetch() 主动取文件(SPA 回退需要)。
 [assets]
 directory = "./public"

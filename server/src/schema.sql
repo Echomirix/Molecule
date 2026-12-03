@@ -293,18 +293,18 @@ CREATE TABLE IF NOT EXISTS audit_logs
 )
     );
 
--- ============ S 端在线与指令(轮询通道) ============
+-- ============ 教室播报端在线与指令(轮询通道) ============
 
--- S 端最后活跃时间:WebSocket 心跳与轮询拉取都会刷新它。
+-- 教室播报端最后活跃时间:WebSocket 心跳与轮询拉取都会刷新它。
 -- 在线判定由此替代原先进程内存里的连接注册表(wsHub.isSOnline)——
--- 轮询模式下没有连接,"最近一次拉取"是 S 端存在与否的唯一依据;
+-- 轮询模式下没有连接,"最近一次拉取"是 教室播报端存在与否的唯一依据;
 -- 换成持久化时间戳后两种模式共用一套判定,也不再受单进程内存限制。
 ALTER TABLE classrooms
     ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
 
--- 面向 S 端的指令队列(dismiss=确认下课 / on_class=确认上课)。
+-- 面向 教室播报端的指令队列(dismiss=确认下课 / on_class=确认上课)。
 -- 原实现只有"写接口 → WebSocket 推送"一步;轮询模式没有推送通道,
--- 必须落库由 S 端拉取,拉取时标记 delivered_at 作为回执。
+-- 必须落库由 教室播报端拉取,拉取时标记 delivered_at 作为回执。
 CREATE TABLE IF NOT EXISTS player_commands
 (
     id bigserial PRIMARY KEY,

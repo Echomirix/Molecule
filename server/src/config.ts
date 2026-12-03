@@ -15,7 +15,7 @@ const env: Record<string, string | undefined> =
  * 运行形态:
  * - server     常驻进程(Node)。启用 WebSocket 和定时任务，在线判定用持久化时间戳。
  * - serverless 边缘平台(Cloudflare Workers 等)。请求级执行环境,无法持有长连接 ——
- *              不启用 WebSocket，S 端改走 /api/player/sync 轮询。
+ *              不启用 WebSocket，教室播报端改走 /api/player/sync 轮询。
  * 两种形态共用同一套 REST 接口、状态机与数据访问代码。
  */
 export type Runtime = 'server' | 'serverless';
@@ -58,6 +58,6 @@ export const config: Config = {
 export const PLAYING_TIMEOUT_MS = 30_000; // playing 30 秒未确认 -> 回退 queued
 export const HISTORY_RETENTION_DAYS = 30; // 历史保留 30 天
 export const BIND_CODE_TTL_MS = 5 * 60_000; // 绑定码 5 分钟有效
-// S 端在线判定窗口:最后一次心跳/轮询距今小于该值即视为在线。
+// 教室播报端在线判定窗口:最后一次心跳/轮询距今小于该值即视为在线。
 // 取 90 秒 = 3 倍默认轮询周期(30s),可容忍一次网络抖动与一次丢包。
 export const S_ONLINE_WINDOW_MS = 90_000;

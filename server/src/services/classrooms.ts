@@ -25,7 +25,7 @@ export async function classroomExists(classid: string): Promise<boolean> {
     return rows.length > 0;
 }
 
-/** 确保教室存在:S 端首次连接时自动登记(不存在则插入空名称教室) */
+/** 确保教室存在:教室播报端首次连接时自动登记(不存在则插入空名称教室) */
 export async function ensureClassroom(classid: string): Promise<void> {
     await pool.query(
         `INSERT INTO classrooms (classid, name)

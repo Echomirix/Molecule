@@ -1,12 +1,12 @@
-# 多阶段构建:先构建 C 端/电教后台前端,再构建服务器,最后合并
+# 多阶段构建:先构建 教师端/管理后台前端,再构建服务器,最后合并
 # 构建上下文 = 项目根目录
 
-# ---- 阶段 1:构建前端(client → static) ----
-FROM node:22-alpine AS client-build
-WORKDIR /client
-COPY client/package.json client/package-lock.json* ./
+# ---- 阶段 1:构建前端(teacher → static) ----
+FROM node:22-alpine AS teacher-build
+WORKDIR /teacher
+COPY teacher/package.json teacher/package-lock.json* ./
 RUN npm ci --ignore-scripts || npm install --ignore-scripts
-COPY client/ ./
+COPY teacher/ ./
 RUN npm run build
 
 # ---- 阶段 2:构建服务器 ----
@@ -28,8 +28,8 @@ RUN npm ci --omit=dev --ignore-scripts || npm install --omit=dev --ignore-script
 
 COPY --from=server-build /server/dist ./dist
 COPY server/src/schema.sql ./src/schema.sql
-# client 构建产物(vite outDir = ../server/public,即 /server/public)
-COPY --from=client-build /server/public ./public
+# teacher 构建产物(vite outDir = ../server/public,即 /server/public)
+COPY --from=teacher-build /server/public ./public
 
 EXPOSE 3000
 CMD ["node", "dist/index.js"]

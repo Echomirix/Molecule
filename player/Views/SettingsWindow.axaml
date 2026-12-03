@@ -1,0 +1,155 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Molecule.Player.Views.SettingsWindow"
+        Icon="/Assets/app.png"
+        Width="420" Height="520"
+        WindowStartupLocation="CenterScreen"
+        CanResize="False"
+        Title="Molecule · 设置">
+    <ScrollViewer>
+        <StackPanel Spacing="16" Margin="24">
+            <TextBlock Text="设置" FontSize="24" FontWeight="Bold" />
+
+            <!-- 服务器地址 -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="服务器地址" FontSize="14" FontWeight="SemiBold" />
+                <TextBox x:Name="ServerUrlBox" Watermark="ws://你的服务器:3000/ws" />
+                <!-- 占位提示与说明随「边缘模式」切换,见 UpdateEdgeModeUi -->
+                <TextBlock x:Name="ServerUrlHintText"
+                           Text="WebSocket 地址,例如 wss://your-domain.com/ws(HTTPS 时用 wss://)"
+                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!-- 边缘服务 -->
+            <StackPanel Spacing="6">
+                <CheckBox x:Name="EdgeModeBox" Content="使用边缘服务器(轮询模式)" />
+
+                <!-- 以下三项只对轮询模式有意义,未勾选时整块隐藏(见 UpdateEdgeModeUi) -->
+                <StackPanel x:Name="EdgeOptionsPanel" Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="轮询间隔" FontSize="13" VerticalAlignment="Center" Width="64" />
+                        <NumericUpDown x:Name="PollIntervalBox" Width="140"
+                                       Minimum="2" Maximum="3600" Increment="1" FormatString="0" />
+                        <TextBlock Text="秒" FontSize="13" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <CheckBox x:Name="PollOnlyBreakingBox" Content="仅课间轮询(上课时不拉取)" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="保活间隔" FontSize="13" VerticalAlignment="Center" Width="64" />
+                        <NumericUpDown x:Name="IdlePollBox" Width="140"
+                                       Minimum="0" Maximum="3600" Increment="30" FormatString="0" />
+                        <TextBlock Text="秒" FontSize="13" VerticalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+
+                <TextBlock FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap"
+                           Text="边缘 / Serverless 部署无法维持 WebSocket 长连接,勾选后改用 HTTP 轮询。呼叫到达与撤销生效的延迟最长等于轮询间隔。勾选「仅课间轮询」后上课期间不再拉取数据。保活间隔:0 = 上课期间一个请求都不发(教室在管理后台会显示为离线,下课瞬间自动恢复);大于 0 则按该间隔刷新在线状态。" />
+            </StackPanel>
+
+            <!-- 播放屏幕 -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="播放屏幕" FontSize="14" FontWeight="SemiBold" />
+                <ComboBox x:Name="ScreenModeBox" HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="主屏" />
+                    <ComboBoxItem Content="扩展屏" />
+                    <ComboBoxItem Content="全部屏幕" />
+                </ComboBox>
+            </StackPanel>
+
+            <StackPanel Spacing="6">
+                <TextBlock Text="下课播放" FontSize="14" FontWeight="SemiBold" />
+                <CheckBox x:Name="RequireDismissBox" Content="需要点击「确认下课」" />
+                <TextBlock Text="关闭后由 ClassIsland 的课间或放学状态触发。课表不可用时继续排队。"
+                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+                <CheckBox x:Name="BufferBox" Content="启用下课缓冲期" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="缓冲时长（秒）" FontSize="13" VerticalAlignment="Center" Width="120" />
+                    <NumericUpDown x:Name="BufferSecondsBox" Width="140"
+                                   Minimum="0" Maximum="3600" Increment="1" FormatString="0"
+                                   IsEnabled="{ReflectionBinding #BufferBox.IsChecked}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="课前停止（分钟）" FontSize="13" VerticalAlignment="Center" Width="120" />
+                    <NumericUpDown x:Name="StopBeforeClassBox" Width="140"
+                                   Minimum="0" Maximum="120" Increment="1" FormatString="0" />
+                </StackPanel>
+                <TextBlock Text="距下节课的时间小于或等于设定值时，暂停开始新的播报。放学后自动播完队列。"
+                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!-- 语音重复播放 -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="播报语音" FontSize="14" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="音量（%）" FontSize="13" VerticalAlignment="Center" Width="64" />
+                    <NumericUpDown x:Name="SpeechVolumeBox" Width="140"
+                                   Minimum="0" Maximum="500" Increment="5" FormatString="0" />
+                    <Button x:Name="TestSpeechButton" Content="试听" VerticalAlignment="Center"
+                            Click="OnTestSpeechClicked" />
+                </StackPanel>
+                <TextBlock x:Name="SpeechPreviewStatus" IsVisible="False" FontSize="12"
+                           Foreground="#8E8E93" TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="重复次数" FontSize="13" VerticalAlignment="Center" Width="64" />
+                    <NumericUpDown x:Name="RepeatCountBox" Width="140"
+                                   Minimum="1" Maximum="10" Increment="1" FormatString="0" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="间隔(秒)" FontSize="13" VerticalAlignment="Center" Width="64" />
+                    <NumericUpDown x:Name="RepeatIntervalBox" Width="140"
+                                   Minimum="0" Maximum="60" Increment="0.5" FormatString="0.0" />
+                </StackPanel>
+                <TextBlock Text="同一条播报的语音重复几遍、两遍之间静默多久。画面停留时间会自动覆盖全部遍数。"
+                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!-- 开机自启动 -->
+            <StackPanel Spacing="6">
+                <CheckBox x:Name="AutoStartBox" Content="开机自动启动" />
+                <TextBlock Text="登录 Windows 后自动运行(写入当前用户注册表,无需管理员权限)。也可在「任务管理器 → 启动」中查看或禁用。"
+                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!-- 通知诊断 -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="系统通知" FontSize="14" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Background="#E5E5EA" Content="发送测试通知" CornerRadius="8" FontSize="12" Padding="12,6"
+                            Click="OnTestToastClicked" />
+                    <TextBlock x:Name="ToastSettingText" FontSize="12" Foreground="#8E8E93"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap"
+                           Text="点按后应弹出 Windows 通知横幅。若状态不是「已启用」,请在「设置 → 系统 → 通知」中允许本应用通知。" />
+            </StackPanel>
+
+            <!-- 教室编号 -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="教室编号" FontSize="14" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock x:Name="ClassIdText" Text="------" FontSize="14" VerticalAlignment="Center"
+                               FontFamily="Consolas, monospace" />
+                    <Button Content="复制" FontSize="12" Background="#E5E5EA" CornerRadius="8" Padding="12,6"
+                            Click="OnCopyClicked" />
+                </StackPanel>
+                <Button x:Name="BindCodeButton" Content="绑定教师(显示二维码)" FontSize="13"
+                        HorizontalAlignment="Stretch" Background="#E5E5EA" CornerRadius="8" Padding="12,8"
+                        Click="OnShowBindCodeClicked" />
+                <TextBlock Text="此编号用于在管理后台登记教室;点上方按钮可让教师扫码自助添加本教室"
+                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <!-- 保存 -->
+            <Button x:Name="SaveButton" Content="保存" FontSize="16" FontWeight="SemiBold"
+                    Background="#0A84FF" Foreground="White" CornerRadius="12"
+                    Click="OnSaveClicked" />
+
+            <!-- 配置文件实际位置:优先在程序目录,不可写时回退到 %AppData% -->
+            <StackPanel Spacing="2">
+                <TextBlock Text="配置文件" FontSize="12" Foreground="#8E8E93" />
+                <TextBlock x:Name="ConfigPathText" FontSize="11" Foreground="#8E8E93" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <TextBlock x:Name="HintText" FontSize="13" Foreground="#34C759" TextWrapping="Wrap" />
+        </StackPanel>
+    </ScrollViewer>
+</Window>

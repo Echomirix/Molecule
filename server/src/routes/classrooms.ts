@@ -46,7 +46,7 @@ classroomsRouter.get('/lookup', requireTeacher, async (c) => {
  *
  * body: { classid }
  *
- * 二维码由 S 端设置页生成,内容就是教室编号。这一条把该教室加进当前教师的
+ * 二维码由 教室播报端设置页生成,内容就是教室编号。这一条把该教室加进当前教师的
  * 教室列表(teacher_classroom),省去管理员在后台逐个勾选。
  *
  * 安全说明:这属于"自助授权"—— 拿到二维码(拍照、截屏)就能绑定该教室。
@@ -70,7 +70,7 @@ classroomsRouter.post('/bind', requireTeacher, async (c) => {
     return c.json({classroom, classroom_online: await isOnline(classid)});
 });
 
-/** POST /api/classrooms/register — S 端注册生成 classid(无需教师鉴权) */
+/** POST /api/classrooms/register — 教室播报端注册生成 classid(无需教师鉴权) */
 classroomsRouter.post('/register', async (c) => {
     const body: any = await c.req.json().catch(() => ({}));
     const classroom = await registerClassroom(body?.name ? String(body.name) : '');
@@ -104,7 +104,7 @@ classroomsRouter.post('/:id/confirm', requireTeacher, async (c) => {
     await requireClassroomAccess(c, classid);
 
     // 双通道:先落库(轮询模式唯一的发现途径),再 WebSocket 推送(常驻模式下即时到达)。
-    // 两条通道都只是"让 S 端执行动作",重复执行是幂等的,不会重复播报。
+    // 两条通道都只是"让 教室播报端执行动作",重复执行是幂等的,不会重复播报。
     await enqueuePlayerCommand(classid, action);
     broadcastPlayerCommand(classid, action);
 

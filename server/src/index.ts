@@ -37,16 +37,16 @@ function indexHtml(): string {
 
 // 与 worker.ts 共用同一套路由与中间件,差别只在静态托管与定时任务
 const app = createApp({
-    // C 端 SPA fallback:其余非 API 路径回 index.html
+    // 教师端 SPA fallback:其余非 API 路径回 index.html
     notFound: (c) => c.html(indexHtml()),
 });
 
 if (!config.devMode) {
-    // 静态托管(C 端构建产物 + 电教后台,由 client 构建输出到 public/)。
+    // 静态托管(教师端构建产物 + 管理后台,由 client 构建输出到 public/)。
     // 这些中间件注册在 createApp 之后仍然生效:它们参与"匹配",而 notFound 只在无匹配时兜底。
     app.use('*', serveStatic({root: './public'}));
 
-    // /admin 显式路由(电教后台入口)
+    // /admin 显式路由(管理后台入口)
     app.get('/admin', serveStatic({root: './public', path: 'admin.html'}));
 }
 
@@ -60,7 +60,7 @@ const server = serve({
 }) as unknown as Server;
 
 // 边缘平台是请求级执行环境,无法持有长连接:RUNTIME=serverless 时不启用 WebSocket,
-// S 端改走 GET /api/player/sync 轮询。两种模式共用同一套 REST 接口、状态机与数据访问代码。
+// 教室播报端改走 GET /api/player/sync 轮询。两种模式共用同一套 REST 接口、状态机与数据访问代码。
 const wss = config.runtime === 'server' ? attachWebSocket(server) : null;
 
 async function start(): Promise<void> {
@@ -95,7 +95,7 @@ async function start(): Promise<void> {
     await recoverLegacyPending();
 
     // WS 心跳:定期 Ping 并断开半开连接(原本 startHeartbeat 从未被调用,
-    // 导致 S 端"莫名离线"后仍被算作在线、推送静默丢失)
+    // 导致 教室播报端"莫名离线"后仍被算作在线、推送静默丢失)
     if (wss) startHeartbeat(wss);
 
     // 定时任务只对常驻进程有意义;边缘平台改用 Cron Triggers(见 worker.ts)
@@ -107,13 +107,13 @@ async function start(): Promise<void> {
             }).catch((err) => console.error('[cron] playing 回退失败:', err));
         }, PLAYING_TIMEOUT_MS);
 
-        // 历史清理(每小时):30 天前的呼叫记录 + 已投递的 S 端指令
+        // 历史清理(每小时):30 天前的呼叫记录 + 已投递的 教室播报端指令
         setInterval(() => {
             cleanupHistory().then((n) => {
                 if (n > 0) console.log(`[cron] 清理历史 ${n} 条`);
             }).catch((err) => console.error('[cron] 历史清理失败:', err));
             cleanupPlayerCommands().then((n) => {
-                if (n > 0) console.log(`[cron] 清理 S 端指令 ${n} 条`);
+                if (n > 0) console.log(`[cron] 清理 教室播报端指令 ${n} 条`);
             }).catch((err) => console.error('[cron] 指令清理失败:', err));
         }, 60 * 60_000);
     }

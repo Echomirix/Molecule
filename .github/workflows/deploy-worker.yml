@@ -40,12 +40,12 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: |
-            client/package-lock.json
+            teacher/package-lock.json
             server/package-lock.json
 
-      # Worker 通过 ASSETS 绑定直接托管前端,所以必须先构建 client(产物落在 server/public)
-      - name: 构建 client
-        working-directory: client
+      # Worker 通过 ASSETS 绑定直接托管前端,所以必须先构建 teacher(产物落在 server/public)
+      - name: 构建 teacher
+        working-directory: teacher
         run: |
           npm ci
           npm run build

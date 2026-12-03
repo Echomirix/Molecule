@@ -1,113 +1,155 @@
-# 教室呼叫系统
+# Molecule 教室呼叫系统
 
-教师远程呼叫学生到办公室的系统:
+教师通过网页发起学生呼叫或通知，教室电脑根据课表与播放设置显示画面并播报语音。
 
-- **教师端(PWA 网页)**:教师手机/电脑发起呼叫,扫码绑定身份,四页导航(呼叫/队列/历史/设置)
-- **教室播报端(Avalonia 桌面)**:教室多媒体电脑,课间/放学全屏置顶播报 + 语音合成
-- **中心服务器(Node.js)**:WebSocket 中转 + REST API + PostgreSQL 权威队列 + 教师认证授权
-- **管理后台(/admin)**:管理教师、教室、授权、绑定码、设备吊销、审计日志
+| 模块 | 用途 | 代码位置 |
+|---|---|---|
+| `teacher` | 教师身份绑定、呼叫、队列、历史与设置 | `teacher/` |
+| `admin` | 教师、教室、授权、设备、记录和日志管理 | `teacher/src/admin/` |
+| `player` | 教室电脑的磁吸挂件、课表集成和语音播报 | `player/` |
+| `server` | 认证、业务接口、数据存储与消息投递 | `server/` |
 
-模块名称统一为 `teacher`（教师端）、`player`（教室播报端）、`admin`（管理后台）、`server`（服务端）。`admin` 与 `teacher` 共用网页工程，代码位于 `teacher/src/admin/`。
+`teacher` 与 `admin` 共用 Vue 3/Vite 工程，访问入口分别是 `/` 和 `/admin`。`player` 使用 .NET 8/Avalonia。服务端使用 Hono，支持 Node.js/PostgreSQL 和 Cloudflare Workers/D1 两种部署。
 
-完整设计见 [docs/方案.md](docs/方案.md)。
+## 使用流程
 
-## 目录结构
+1. 启动服务端和教室播报端，播报端首次生成教室编号并在连接服务端时登记教室。
+2. 管理员在管理后台设置教室名称、创建教师、分配教室并生成一次性绑定码。
+3. 教师在「输入绑定码」页面粘贴绑定码完成身份绑定。绑定码有效期为 5 分钟。
+4. 教师选择教室、填写呼叫或通知，经二次确认后提交。记录立即进入待播队列。
+5. 播报端按确认方式、课表、缓冲和课前停止设置处理队列。
 
-```
-server/          Node.js 服务器(ws + express + pg + TypeScript)
-teacher/         教师端 + 管理后台(Vue 3 + Vite,同一项目两个入口)
-player/          教室播报端(.NET 8 + Avalonia)
-docs/            方案与使用指南
-```
+已绑定教师可在设置中扫描播报端提供的教室二维码，确认后添加教室。教师身份绑定与添加教室的具体操作见[教师端使用指南](docs/教师端使用指南.md)。
 
-## 根目录构建
+## 播报端配置与播放
+
+配置文件优先保存在 **EXE 所在目录的 `settings.json`**。该目录不可写时，回退到 `%AppData%\ClassCallDisplay\settings.json`。程序目录尚无配置时，会尝试复制旧 AppData 配置。实际使用路径显示在设置窗口中。
+
+首次启动生成 `classid` 并保存。配置已有编号时继续沿用，升级时应保留配置文件。
+
+| 项目 | 当前行为 |
+|---|---|
+| 下课确认 | 默认需要点击「确认下课」。关闭后由 ClassIsland 课间或放学状态触发 |
+| 课表不可用 | 确认模式可手动播放，自动模式继续等待课表 |
+| 下课缓冲 | 默认关闭。启用后默认 30 秒，可设置为 0–3600 秒，课表模式下生效 |
+| 课前停止 | 默认 3 分钟，可设置为 0–120 分钟。每条开始前检查，放学阶段免除此限制 |
+| 播报音量 | 0–500%，默认 100%，由应用内采样增益控制 |
+| 试听 | 使用随程序打包的预合成音频，点击后按当前输入值播放 |
+| 收起全屏 | 双击画面收起，语音继续。系统允许时随后发送通知 |
+| 连接方式 | 常驻服务使用 WebSocket，边缘服务使用 HTTP 轮询，默认每 30 秒同步 |
+
+语音优先使用 Microsoft Edge 在线朗读接口，失败后尝试 Windows SAPI，再降级为系统提示音。网络、语音包和输出设备会影响实际播报结果。
+
+操作细节见[教室播报端使用指南](docs/教室播报端使用指南.md)。
+
+## 本地开发与验证
+
+仓库声明 Node.js 22 及以上，CI 使用 Node.js 24。包含 SQLite 回归验证的完整检查建议使用 Node.js 24。桌面构建需要 .NET 8 兼容 SDK 与 Windows 目标依赖。
+
+在根目录安装网页和服务端依赖。
 
 ```bash
-npm run build:teacher     # teacher/ 教师端和管理后台
-npm run build:player      # player/ 教室播报端
-npm run build:server      # server/ 服务器
+npm run install:all
 ```
 
-## 服务器开发
+复制 `server/.env.example` 为 `server/.env`，配置 PostgreSQL 连接和管理员信息，然后启动开发环境。
 
 ```bash
-cd server
-cp .env.example .env        # 配置 DATABASE_URL 等
-npm install --ignore-scripts
+npm run dev
+```
+
+开发脚本同时运行服务端和 Vite。Vite 默认使用 5173 端口，并将 `/api`、`/ws` 代理到本机 3000 端口。单独开发网页可运行 `npm --prefix teacher run dev`。
+
+```bash
 npm run build
-npm start                   # 启动 http://0.0.0.0:3000(首次启动自动建库 + 建表;托管 public/ 构建产物)
-npm test                    # 单元测试
-npm run dev                 # 开发:并行拉起服务器热重载 + 前端 Vite dev server
+npm test
+npm run verify
+dotnet build player/Player.csproj
 ```
 
-> 注:若本地无 PostgreSQL,先用 `psql -c "CREATE DATABASE molecule"` 建库。
+`npm run build` 构建网页和服务端。网页构建会清空并重建被 Git 忽略的 `server/public/`，输出教师端和管理后台两个入口。`npm run verify` 包含服务端编译、D1/SQLite 检查和 Worker 依赖检查。
 
-## 前端开发(教师端 + 管理后台)
+## 发布教室播报端
+
+根目录的 `npm run build:player` 发布到 `publish/player/`。需要将原生依赖也打入 EXE 时，使用以下命令。
 
 ```bash
-cd teacher
-npm install --ignore-scripts
-npm run build               # 产物输出到 server/public
-# 仅调试前端:npm run dev(代理 /api 与 /ws 到 127.0.0.1:3000)
-# 整套开发请在 server/ 下执行 npm run dev,会自动拉起本 dev server
+dotnet publish player/Player.csproj -c Release -r win-x64 --self-contained true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/player
 ```
 
-前端有两个入口(同一 Vite 项目):
+可执行文件名为 `ClassCallDisplay.exe`。普通发布目录可能同时包含原生 DLL，分发时应携带完整发布目录。复制新版到原安装位置时保留 `settings.json`。
 
-- `index.html` → 教师端 PWA(`/`)
-- `admin.html` → 管理后台(`/admin`)
+## 部署 Node.js/PostgreSQL
 
-## 教室播报端(教室播放器)构建
+在 `server/` 中复制环境变量模板，安装依赖并构建。网页也需要先构建到 `server/public/`。
 
 ```bash
-cd player
-dotnet build                       # 调试构建
-dotnet publish -c Release -r win-x64 --self-contained true -p:IncludeNativeLibrariesForSelfExtract=true
-# EXE 在 bin/Release/net8.0-windows10.0.19041.0/win-x64/publish/
+npm run build
+cd server
+npm start
 ```
 
-教室播报端依赖:
+默认监听 3000 端口。`GET /api/health` 返回 `{"ok":true}`，可用于检查 HTTP 服务。数据库不存在时，自动建库需要数据库账号具备对应权限。
 
-- **ClassIsland** 运行中(通过官方 IPC 命名管道获取课表状态,未运行时每 5 秒轮询重连)
-- Windows 自带中文语音包(edge-tts 失败时 SAPI 降级)
-- 首次启动自动生成 `classid`,存 `%AppData%/ClassCallDisplay/settings.json`
-
-教室播报端设置默认要求点击「确认下课」。关闭后，ClassIsland 的课间或放学状态会自动触发播放。课表模式下，两种触发方式均支持配置下课缓冲（默认关闭，时长默认 30 秒）和课前停止播报的时间（默认 3 分钟）。播报音量支持 0–500%，默认 100%，可在设置里离线试听当前输入值。双击播报画面可收起全屏，系统通知可用时会随后发送。
-
-## 部署(Docker)
+首次启动在 `admins` 表不存在时应用 PostgreSQL schema。已有数据库的结构升级需在 `server/` 运行以下命令。
 
 ```bash
-cp .env.example .env        # 填 DATABASE_URL / 密码
+npm run build
+npm run migrate
+```
+
+`AUTO_MIGRATE=0` 关闭启动时自动建库与建表，手工迁移入口仍可使用。
+
+## 部署 Cloudflare Workers/D1
+
+配置位于 [server/wrangler.toml](server/wrangler.toml)。将 D1 数据库绑定设为自己的数据库，构建网页和服务端，然后在 `server/` 中执行。
+
+```bash
+npm run migrate:d1
+npx wrangler secret put ADMIN_TOKEN_SECRET
+npx wrangler secret put ADMIN_INIT_PASS
+npm run deploy:worker
+```
+
+Worker 使用 D1 保存数据、ASSETS 托管网页、Cron 执行后台清理。播报端在设置里勾选边缘模式，填写 Worker 的 HTTP(S) 基地址。教师端队列通过轮询补充更新。
+
+GitHub 的 `build` 工作流在主分支推送时构建产物。`deploy-worker` 工作流由手动触发或 `v*` 标签触发，普通主分支推送只触发构建。
+
+## Docker
+
+复制根目录的 `.env.example` 为 `.env`，配置数据库密码和初始管理员信息。数据库连接中的密码应与 `POSTGRES_PASSWORD` 对应。
+
+当前 `docker-compose.yml` 启动 app 与 PostgreSQL 16，并使用 volume 持久化数据库。正式部署还需向 app 容器注入 `ADMIN_TOKEN_SECRET`。当前 Compose 的 `app.environment` 没有这一项，在配置中加入以下映射，并在根目录 `.env` 中设置值。
+
+```yaml
+services:
+  app:
+    environment:
+      ADMIN_TOKEN_SECRET: ${ADMIN_TOKEN_SECRET}
+```
+
+```bash
 docker compose up -d --build
 ```
 
-`Dockerfile` 为多阶段构建:先构建前端(teacher→static),再构建服务器,最终镜像同时托管 API 与静态页面。
+## 配置项
 
-## 环境变量
+| 配置项 | 用途 |
+|---|---|
+| `IP`、`PORT` | Node.js 监听地址和端口，默认 `0.0.0.0:3000` |
+| `DATABASE_URL` | Node.js 模式的 PostgreSQL 连接字符串 |
+| `ADMIN_INIT_USER`、`ADMIN_INIT_PASS` | 管理员表为空时创建的初始账号，已有账号不受该值更新影响 |
+| `ADMIN_TOKEN_SECRET` | 管理员会话签名密钥，生产环境必须配置 |
+| `AUTO_MIGRATE` | Node.js 启动时的自动建库、建表开关，默认启用 |
+| `RUNTIME` | `server` 或 `serverless`，Workers 配置为后者 |
+| `DEV`、`CLIENT_DEV_URL` | 开发导航与 Vite 地址，通常由开发脚本处理 |
+| `TZ` | 运行环境时区，Compose 当前配置为 `Asia/Shanghai` |
 
-| 变量 | 说明 | 默认 |
-|---|---|---|
-| `PORT` | 监听端口 | 3000 |
-| `DATABASE_URL` | PostgreSQL 连接 URL | — |
-| `ADMIN_INIT_USER` | 初始管理员用户名 | admin |
-| `ADMIN_INIT_PASS` | 初始管理员密码(首次登录强制改密) | — |
-| `TZ` | 时区 | Asia/Shanghai |
-| `POSTGRES_PASSWORD` | docker-compose 内 postgres 密码 | postgres |
+管理员密码使用 PBKDF2-HMAC-SHA256 哈希，会话使用有效期 12 小时的 HMAC 令牌。教师设备令牌保存在浏览器 localStorage，当前没有自动到期机制，可退出或由管理员吊销。
 
-## 上线流程(单教室)
+## 进一步阅读
 
-1. 服务器:`docker compose up -d --build`,确认 `/api/health` 返回 ok
-2. Cloudflare 灵活代理:域名指向服务器,浏览器侧 HTTPS,源站 HTTP
-3. 教室电脑:安装 教室播报端 + ClassIsland,启动 教室播报端记下 classid
-4. 管理后台 `/admin` 登录(初始账号密码)→ 登记教室名称 → 创建教师 → 授权教室 → 生成绑定码
-5. 教师手机打开 教师端 → 输入/扫描绑定码 → 添加主屏幕 → 开始呼叫
-
-## 关键技术决策
-
-- 中心服务器中转,教师可用手机流量访问(非仅局域网)
-- 教师身份认证 + 管理后台授权(教师 ↔ 教室多对多),扫码绑定 teacher_token 永久有效
-- 呼叫生命周期：提交后直接进入 `queued` → `playing` → `played`/`cancelled`；旧版 `pending` 记录由服务器恢复入队
-- 队列权威在服务器,教室播报端只是播放器,断网/重启不丢队列
-- 教室播报端集成 ClassIsland 官方 IPC 获取上下课时间
-- 播放状态机：上课静默排队，下课按设置确认与缓冲，课间逐条播报，放学自动播完
-- 语音降级链:edge-tts → Windows SAPI → 提示音
+- [实现方案与模块边界](docs/方案.md)
+- [教师认证与授权](docs/教师认证机制设计.md)
+- [教师端使用指南](docs/教师端使用指南.md)
+- [教室播报端使用指南](docs/教室播报端使用指南.md)

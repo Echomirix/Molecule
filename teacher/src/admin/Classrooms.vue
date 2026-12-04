@@ -1,11 +1,12 @@
 <script lang="ts" setup>
-import {onMounted, ref} from 'vue';
+import {onBeforeUnmount, onMounted, ref} from 'vue';
 import {api} from '../lib/api';
 import {copyText} from '../lib/clipboard';
 import {toast} from '../lib/toast';
 import Modal from '../components/Modal.vue';
+import {lastSeenText, playbackStatusText, type ClassroomPlaybackStatus} from '../lib/playerStatus';
 
-interface Classroom {
+interface Classroom extends ClassroomPlaybackStatus {
   classid: string;
   name: string;
   online: boolean;
@@ -19,16 +20,27 @@ const deleting = ref(false);
 const current = ref<Classroom | null>(null);
 const newName = ref('');
 
-async function load() {
-  loading.value = true;
+async function load(silent = false) {
+  if (!silent) loading.value = true;
   try {
     classrooms.value = await api<{ items: Classroom[] }>('/api/admin/classrooms').then((r) => r.items);
+  } catch (error: any) {
+    if (!silent) toast(error.message ?? '加载教室失败', 'error');
   } finally {
-    loading.value = false;
+    if (!silent) loading.value = false;
   }
 }
 
-onMounted(load);
+let refreshTimer: ReturnType<typeof setInterval> | null = null;
+onMounted(() => {
+  load();
+  refreshTimer = setInterval(() => {
+    if (!document.hidden) load(true);
+  }, 10_000);
+});
+onBeforeUnmount(() => {
+  if (refreshTimer) clearInterval(refreshTimer);
+});
 
 function openRename(c: Classroom) {
   current.value = c;
@@ -74,7 +86,7 @@ async function doDelete() {
     <div v-if="loading" class="empty">加载中…</div>
     <div v-else-if="classrooms.length === 0" class="empty">
       <p>暂无教室</p>
-      <p class="caption" style="margin-top: 8px">教室端(教室播报端)首次启动注册后会自动出现在这里</p>
+      <p class="caption" style="margin-top: 8px">教室播报端首次连接后会自动登记</p>
     </div>
     <div v-else class="grid">
       <div v-for="c in classrooms" :key="c.classid" class="card room">
@@ -84,6 +96,8 @@ async function doDelete() {
         </div>
         <div class="room-name">{{ c.name || '未命名教室' }}</div>
         <div class="room-id">{{ c.classid.slice(0, 8) }}…</div>
+        <div class="caption">{{ playbackStatusText(c) }}</div>
+        <div class="caption">{{ lastSeenText(c.last_seen_at) }}</div>
         <div class="room-actions">
           <button class="btn btn-secondary" @click="copyClassid(c)">复制</button>
           <button class="icon-btn" title="改名" @click="openRename(c)"><i class="fa-solid fa-pen"/></button>

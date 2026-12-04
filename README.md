@@ -38,6 +38,12 @@
 | 收起全屏 | 双击画面收起，语音继续。系统允许时随后发送通知 |
 | 连接方式 | 常驻服务使用 WebSocket，边缘服务使用 HTTP 轮询，默认每 30 秒同步 |
 
+教师端队列和管理后台教室卡片会显示播报端上报的等待原因、状态是否过期及最近在线时间。旧版播报端尚未上报这些字段时，页面会提示等待状态上报。
+
+播报端开始播放前先向服务端确认本次播放，播放期间发送心跳。完成和中断回执写入配置文件旁的 `playback-outbox-*.json`，网络恢复后重试，服务端确认后移除。重播使用新的修订号，旧播放回执不能覆盖新一轮的状态。
+
+设置窗口的「运行诊断」可查看连接和待上报回执，手动检查服务器、试听音频、发送测试通知，并导出脱敏诊断文件。
+
 语音优先使用 Microsoft Edge 在线朗读接口，失败后尝试 Windows SAPI，再降级为系统提示音。网络、语音包和输出设备会影响实际播报结果。
 
 操作细节见[教室播报端使用指南](docs/教室播报端使用指南.md)。
@@ -63,11 +69,20 @@ npm run dev
 ```bash
 npm run build
 npm test
+npm run test:player
 npm run verify
 dotnet build player/Player.csproj
 ```
 
-`npm run build` 构建网页和服务端。网页构建会清空并重建被 Git 忽略的 `server/public/`，输出教师端和管理后台两个入口。`npm run verify` 包含服务端编译、D1/SQLite 检查和 Worker 依赖检查。
+`npm run build` 构建网页和服务端。网页构建会清空并重建被 Git 忽略的 `server/public/`，输出教师端和管理后台两个入口。`npm run verify` 包含服务端编译、D1/SQLite 检查和 Worker 依赖检查。`npm run test:player` 运行无额外依赖的回执与状态机回归检查。
+
+## 升级播放确认协议
+
+本次协议包含播放修订号、尝试 ID、开始时间、心跳时间和播报端状态快照。先更新服务端并执行数据库迁移，再更新网页和播报端。
+
+PostgreSQL 在 `server/` 运行 `npm run build`、`npm run migrate`。D1 通过 `npm run migrate:d1` 应用 `0002_playback_lease.sql`。普通启动不会为已有 PostgreSQL 数据库自动补齐这些字段。
+
+升级播报端时保留 `settings.json` 及同目录的回执文件。回执文件按服务地址和教室编号隔离。
 
 ## 发布教室播报端
 

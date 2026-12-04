@@ -5,6 +5,7 @@ import {getQueuePollMs} from '../lib/prefs';
 import {currentClassroom, store} from '../lib/store';
 import {toast} from '../lib/toast';
 import {connectWs, onWsMessage} from '../lib/ws';
+import {lastSeenText, playbackStatusText, type ClassroomPlaybackStatus} from '../lib/playerStatus';
 
 interface Call {
   id: string;
@@ -21,6 +22,7 @@ interface Call {
 
 const items = ref<Call[]>([]);
 const loading = ref(true);
+const playbackStatus = ref<ClassroomPlaybackStatus | null>(null);
 
 const statusText: Record<string, string> = {
   pending: '待入队', queued: '待播', playing: '播放中',
@@ -31,8 +33,13 @@ async function load(silent = false) {
   const cid = currentClassroom.value?.classid;
   if (!cid) return;
   try {
-    const r = await api<{ items: Call[] }>(`/api/calls/queue?classid=${cid}`, {kind: 'teacher'});
+    const [r, status] = await Promise.all([
+      api<{ items: Call[] }>(`/api/calls/queue?classid=${cid}`, {kind: 'teacher'}),
+      api<ClassroomPlaybackStatus>(`/api/classrooms/${cid}/status`, {kind: 'teacher'}).catch(() => null),
+    ]);
+    if (cid !== currentClassroom.value?.classid) return;
     items.value = r.items;
+    playbackStatus.value = status;
   } catch (e: any) {
     if (!silent) toast(e.message ?? '加载失败', 'error');
   } finally {
@@ -80,6 +87,8 @@ onBeforeUnmount(() => {
 });
 watch(() => currentClassroom.value?.classid, () => {
   loading.value = true;
+  playbackStatus.value = null;
+  items.value = [];
   load();
 });
 </script>
@@ -89,6 +98,10 @@ watch(() => currentClassroom.value?.classid, () => {
     <div class="page-head">
       <h1 class="title">呼叫队列</h1>
       <p class="caption">{{ currentClassroom?.name || '' }} · 尚未播报的呼叫</p>
+      <div v-if="playbackStatus" class="playback-status" role="status">
+        <p>{{ playbackStatusText(playbackStatus) }}</p>
+        <p class="caption">{{ lastSeenText(playbackStatus.last_seen_at) }}</p>
+      </div>
     </div>
 
     <div v-if="loading" class="empty">加载中…</div>
@@ -134,6 +147,13 @@ watch(() => currentClassroom.value?.classid, () => {
 
 .page-head .title {
   margin-bottom: 2px;
+}
+
+.playback-status {
+  margin-top: 12px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.6;
 }
 
 .list {

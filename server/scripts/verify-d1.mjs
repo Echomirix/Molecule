@@ -28,6 +28,7 @@ try {
 
 const db = new DatabaseSync(':memory:');
 db.exec(readFileSync(join(serverRoot, 'migrations', '0001_init.sql'), 'utf8'));
+db.exec(readFileSync(join(serverRoot, 'migrations', '0002_playback_lease.sql'), 'utf8'));
 
 let passed = 0;
 const failures = [];

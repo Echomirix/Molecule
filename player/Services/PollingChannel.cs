@@ -21,6 +21,7 @@ namespace Molecule.Player.Services;
 public class PollingChannel : IPlayerChannel
 {
     private readonly AppSettings _settings;
+    private readonly PlaybackReporter _reporter;
     private HttpClient _http = CreateHttp();
     private CancellationTokenSource? _cts;
 
@@ -35,9 +36,10 @@ public class PollingChannel : IPlayerChannel
     /// <summary>待机中(上课):不拉数据,只低频保活</summary>
     private volatile bool _idle;
 
-    public PollingChannel(AppSettings settings)
+    internal PollingChannel(AppSettings settings, PlaybackReporter reporter)
     {
         _settings = settings;
+        _reporter = reporter;
     }
 
     public bool IsConnected => _connected;
@@ -185,22 +187,11 @@ public class PollingChannel : IPlayerChannel
         }
     }
 
-    public Task ReportPlaying(string callId) => ReportAsync(callId, "playing");
+    public Task<PlaybackReportResult> ReportPlaybackAsync(PlaybackReport report, CancellationToken token = default)
+        => _reporter.SendAsync(report, token);
 
-    public Task ReportPlayed(string callId) => ReportAsync(callId, "played");
-
-    private async Task ReportAsync(string callId, string evt)
-    {
-        try
-        {
-            await _http.PostAsJsonAsync($"{_settings.EdgeBaseUrl}/api/player/report",
-                new { classid = _settings.Classid, call_id = callId, @event = evt });
-        }
-        catch
-        {
-            // 上报失败不抛出:状态机会在下一轮队列对账时自行收敛
-        }
-    }
+    public Task ReportStatusAsync(PlayerStatusSnapshot status, CancellationToken token = default)
+        => _reporter.StatusAsync(status, token);
 
     public void SetIdle(bool idle)
     {

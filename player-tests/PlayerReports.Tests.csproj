@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../player/Models/AppSettings.cs" Link="AppSettings.cs" />
+    <Compile Include="../player/Models/PlaybackReport.cs" Link="PlaybackReport.cs" />
+    <Compile Include="../player/Services/PlaybackReporter.cs" Link="PlaybackReporter.cs" />
+    <Compile Include="../player/Services/IPlayerChannel.cs" Link="IPlayerChannel.cs" />
+    <Compile Include="../player/Services/PlayerStateMachine.cs" Link="PlayerStateMachine.cs" />
+    <Compile Include="../player/Models/CallItem.cs" Link="CallItem.cs" />
+    <Compile Include="../player/Models/PlayerPhase.cs" Link="PlayerPhase.cs" />
+    <Compile Include="../player/Models/PlaybackRequest.cs" Link="PlaybackRequest.cs" />
+  </ItemGroup>
+</Project>

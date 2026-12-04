@@ -100,7 +100,7 @@ function handleSConnection(ws: WebSocket, classid: string): void {
     registerS(classid, ws);
     void (async () => {
         await touchClassroom(classid); // 建连即刷新在线时间(在线判定见 services/presence.ts)
-        // 上线:重置该教室 playing -> queued,并推送当前 queued 列表补播
+        // 上线时仅回收过期租约，并推送当前 queued 列表补播。
         await resetPlayingOnConnect(classid);
         const queued = await listQueued(classid);
         if (queued.length > 0) {

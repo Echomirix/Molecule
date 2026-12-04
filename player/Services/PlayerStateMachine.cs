@@ -17,6 +17,11 @@ public class PlayerStateMachine : IDisposable
     private CancellationTokenSource? _bufferCts;
     private CancellationTokenSource? _playLoopCts;
     private CallItem? _playing;
+    private string? _playbackId;
+    private readonly HashSet<string> _completed = [];
+    private readonly Queue<string> _completedOrder = new();
+    private TimeSpan _bufferRemaining;
+    private bool _disposed;
     private bool _teacherConfirmed;
     private bool _wasOnClass;
     private bool _released;
@@ -36,11 +41,30 @@ public class PlayerStateMachine : IDisposable
         _server.OnCallCancel += OnCallCancel;
         _server.OnQueueSync += OnQueueSync;
         _server.OnPlayerCommand += OnPlayerCommand;
+        if (_server is PlayerChannel channel) channel.OnConnectionRebuilding += OnConnectionRebuilding;
         _ipc.OnStateChanged += OnScheduleChanged;
         _ipc.OnConnectionChanged += OnScheduleConnectionChanged;
     }
 
     public PlayerPhase Phase { get; private set; } = PlayerPhase.InClass;
+
+    public PlayerStatusSnapshot StatusSnapshot => new(
+        Phase switch { PlayerPhase.InClass => "in_class", PlayerPhase.Buffering => "buffering", PlayerPhase.Breaking => "breaking", _ => "after_school" },
+        GetPlaybackReason(),
+        _queue.Count, (int)Math.Ceiling(_bufferRemaining.TotalSeconds), _ipc.IsConnected);
+
+    private string GetPlaybackReason()
+    {
+        if (!_server.IsConnected) return "offline";
+        if (Phase == PlayerPhase.Buffering) return "buffering";
+        if (Phase == PlayerPhase.InClass)
+        {
+            if (_remoteClass || _ipc.IsOnClass) return "on_class";
+            return _settings.RequireDismissConfirmation ? "waiting_confirmation" : "waiting_schedule";
+        }
+        if (_playing != null) return "playing";
+        return IsTooCloseToClass() ? "near_class" : "idle";
+    }
 
     public event Action<PlayerPhase>? OnPhaseChanged;
     public event Action<PlaybackRequest?>? OnNowPlayingChanged;
@@ -50,7 +74,7 @@ public class PlayerStateMachine : IDisposable
 
     private void OnCallCreated(CallItem call)
     {
-        if (_playing?.Id == call.Id || _queue.Any(c => c.Id == call.Id)) return;
+        if (_playing?.Id == call.Id || _queue.Any(c => c.Id == call.Id) || _completed.Contains(Key(call))) return;
 
         _queue.Enqueue(call);
         OnQueueCountChanged?.Invoke(_queue.Count);
@@ -69,7 +93,7 @@ public class PlayerStateMachine : IDisposable
 
         if (_playing?.Id == call.Id)
         {
-            StopPlaying();
+            StopPlaying(false);
             SetStatus("呼叫已撤销");
             TryStartPlayLoop();
         }
@@ -79,15 +103,25 @@ public class PlayerStateMachine : IDisposable
 
     private void OnQueueSync(List<CallItem> calls)
     {
+        if (_disposed) return;
         _queue.Clear();
         var ids = new HashSet<string>();
         foreach (var call in calls)
         {
-            if (_playing?.Id != call.Id && ids.Add(call.Id)) _queue.Enqueue(call);
+            if (_playing?.Id != call.Id && !_completed.Contains(Key(call)) &&
+                !(_server is PlayerChannel pending && pending.IsCompletionPending(call.Id, call.PlaybackRevision)) &&
+                ids.Add(call.Id)) _queue.Enqueue(call);
         }
 
         OnQueueCountChanged?.Invoke(_queue.Count);
+        if (_server is PlayerChannel channel) _ = FlushReportsAsync(channel);
         TryStartPlayLoop();
+    }
+
+    private static async Task FlushReportsAsync(PlayerChannel channel)
+    {
+        try { await channel.FlushReportsAsync(); }
+        catch { /* 已完成和待确认的条目已在同步时过滤，失败保留落盘回执。 */ }
     }
 
     private void OnPlayerCommand(string action)
@@ -102,6 +136,16 @@ public class PlayerStateMachine : IDisposable
                 ResetRelease("上课中");
                 break;
         }
+    }
+
+    private void OnConnectionRebuilding()
+    {
+        StopPlaying(false);
+        _queue.Clear();
+        _completed.Clear();
+        _completedOrder.Clear();
+        OnQueueCountChanged?.Invoke(0);
+        SetStatus("连接已切换，等待队列同步");
     }
 
     public void ConfirmDismiss()
@@ -209,6 +253,7 @@ public class PlayerStateMachine : IDisposable
             while (remaining > TimeSpan.Zero)
             {
                 OnBufferCountdown?.Invoke(remaining);
+                _bufferRemaining = remaining;
                 var delay = remaining < TimeSpan.FromSeconds(1) ? remaining : TimeSpan.FromSeconds(1);
                 await Task.Delay(delay, _timeProvider, token);
                 remaining = duration - _timeProvider.GetElapsedTime(started);
@@ -216,6 +261,7 @@ public class PlayerStateMachine : IDisposable
 
             token.ThrowIfCancellationRequested();
             OnBufferCountdown?.Invoke(TimeSpan.Zero);
+            _bufferRemaining = TimeSpan.Zero;
             StartPlayback("缓冲结束");
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -267,11 +313,37 @@ public class PlayerStateMachine : IDisposable
                 token.ThrowIfCancellationRequested();
                 var call = _queue.Dequeue();
                 _playing = call;
+                _playbackId = Guid.NewGuid().ToString("N");
                 OnQueueCountChanged?.Invoke(_queue.Count);
                 SetStatus($"播报：{call.StudentName}");
 
-                await _server.ReportPlaying(call.Id);
+                PlaybackReportResult acknowledged;
+                while (true)
+                {
+                    try
+                    {
+                        // 响应丢失时沿用同一次尝试，服务端可幂等确认已接受的 playing。
+                        acknowledged = await _server.ReportPlaybackAsync(Report(call, "playing"), token);
+                        break;
+                    }
+                    catch (Exception) when (!token.IsCancellationRequested)
+                    {
+                        SetStatus("播报确认失败，稍后重试");
+                        await Task.Delay(TimeSpan.FromSeconds(5), _timeProvider, token);
+                    }
+                }
+                if (!acknowledged.Accepted)
+                {
+                    _playing = null;
+                    _playbackId = null;
+                    SetStatus("呼叫已失效，跳过播报");
+                    continue;
+                }
                 token.ThrowIfCancellationRequested();
+                using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                var heartbeat = HeartbeatAsync(call, _playbackId!, heartbeatCts.Token);
+                try
+                {
                 var audioPath = await _tts.SynthesizeAsync(call.SpeechText, token);
                 token.ThrowIfCancellationRequested();
                 var displaySeconds = EstimateDisplaySeconds(audioPath);
@@ -284,11 +356,16 @@ public class PlayerStateMachine : IDisposable
                 });
 
                 await Task.Delay(TimeSpan.FromSeconds(displaySeconds), _timeProvider, token);
-                await _server.ReportPlayed(call.Id);
+                MarkCompleted(call);
+                try { await _server.ReportPlaybackAsync(Report(call, "played"), token); }
+                catch (Exception) when (!token.IsCancellationRequested) { SetStatus("播报完成，等待回执重试"); }
                 token.ThrowIfCancellationRequested();
                 _playing = null;
+                _playbackId = null;
                 OnNowPlayingChanged?.Invoke(null);
                 await Task.Delay(TimeSpan.FromSeconds(4), _timeProvider, token);
+                }
+                finally { heartbeatCts.Cancel(); try { await heartbeat; } catch (OperationCanceledException) { } }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -297,7 +374,18 @@ public class PlayerStateMachine : IDisposable
         catch (Exception ex)
         {
             System.Diagnostics.Trace.TraceWarning("播报异常：{0}", ex.Message);
-            if (!token.IsCancellationRequested) SetStatus("本次播报失败，等待队列同步");
+            if (!token.IsCancellationRequested)
+            {
+                if (_playing != null && !_completed.Contains(Key(_playing)))
+                {
+                    var call = _playing;
+                    var report = Report(call, "interrupted");
+                    _queue.Enqueue(call);
+                    OnQueueCountChanged?.Invoke(_queue.Count);
+                    _ = ReportInterruptionAsync(report);
+                }
+                SetStatus("本次播报失败，稍后重试");
+            }
         }
         finally
         {
@@ -305,8 +393,42 @@ public class PlayerStateMachine : IDisposable
             {
                 _playLoopCts = null;
                 ClearCurrentCall();
+                if (!token.IsCancellationRequested && _queue.Count > 0)
+                    _ = RetryPlaybackAsync();
             }
             cts.Dispose();
+        }
+    }
+
+    private async Task RetryPlaybackAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(5), _timeProvider);
+        TryStartPlayLoop();
+    }
+
+    private static string Key(CallItem call) => $"{call.Id}:{call.PlaybackRevision}";
+    private void MarkCompleted(CallItem call)
+    {
+        var key = Key(call);
+        if (!_completed.Add(key)) return;
+        _completedOrder.Enqueue(key);
+        if (_completedOrder.Count > 2048) _completed.Remove(_completedOrder.Dequeue());
+    }
+    private PlaybackReport Report(CallItem call, string evt) =>
+        new(call.Classid, call.Id, evt, _playbackId ?? "", call.PlaybackRevision);
+
+    private async Task HeartbeatAsync(CallItem call, string playbackId, CancellationToken token)
+    {
+        while (!token.IsCancellationRequested)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10), _timeProvider, token);
+            try
+            {
+                var result = await _server.ReportPlaybackAsync(
+                    new PlaybackReport(call.Classid, call.Id, "heartbeat", playbackId, call.PlaybackRevision), token);
+                if (!result.Accepted && _playbackId == playbackId && !_completed.Contains(Key(call))) { StopPlaying(true); return; }
+            }
+            catch (Exception) when (!token.IsCancellationRequested) { /* 下个周期重试 */ }
         }
     }
 
@@ -337,27 +459,42 @@ public class PlayerStateMachine : IDisposable
     private void ResetRelease(string status)
     {
         _released = false;
+        _bufferRemaining = TimeSpan.Zero;
         _teacherConfirmed = false;
         var buffer = _bufferCts;
         _bufferCts = null;
         buffer?.Cancel();
-        StopPlaying();
+        StopPlaying(true);
         SetPhase(PlayerPhase.InClass);
         SetStatus(status);
     }
 
-    private void StopPlaying()
+    private void StopPlaying(bool requeue)
     {
         var loop = _playLoopCts;
         _playLoopCts = null;
         loop?.Cancel();
+        if (_playing != null && !_completed.Contains(Key(_playing)))
+        {
+            var call = _playing;
+            var report = Report(call, "interrupted");
+            if (requeue) { _queue.Enqueue(call); OnQueueCountChanged?.Invoke(_queue.Count); }
+            _ = ReportInterruptionAsync(report);
+        }
         ClearCurrentCall();
+    }
+
+    private async Task ReportInterruptionAsync(PlaybackReport report)
+    {
+        try { await _server.ReportPlaybackAsync(report); }
+        catch { /* 已在本地回执文件中等待重试 */ }
     }
 
     private void ClearCurrentCall()
     {
         if (_playing == null) return;
         _playing = null;
+        _playbackId = null;
         OnNowPlayingChanged?.Invoke(null);
     }
 
@@ -383,10 +520,12 @@ public class PlayerStateMachine : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         _server.OnCallCreated -= OnCallCreated;
         _server.OnCallCancel -= OnCallCancel;
         _server.OnQueueSync -= OnQueueSync;
         _server.OnPlayerCommand -= OnPlayerCommand;
+        if (_server is PlayerChannel channel) channel.OnConnectionRebuilding -= OnConnectionRebuilding;
         _ipc.OnStateChanged -= OnScheduleChanged;
         _ipc.OnConnectionChanged -= OnScheduleConnectionChanged;
         ResetRelease("已退出");

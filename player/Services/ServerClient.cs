@@ -9,17 +9,19 @@ namespace Molecule.Player.Services;
 ///     教室播报端与中心服务器的 WebSocket 连接:
 ///     - 连接 ws://host/ws?classid=xxx
 ///     - 接收 call.created(新呼叫)、call.cancel(撤销)、queue.sync(补播)
-///     - 上报 call.playing / call.played
+///     - 播放回执由共享的 HTTP 上报器确认与重试
 /// </summary>
 public class ServerClient : IPlayerChannel
 {
     private readonly AppSettings _settings;
+    private readonly PlaybackReporter _reporter;
     private CancellationTokenSource? _cts;
     private ClientWebSocket? _ws;
 
-    public ServerClient(AppSettings settings)
+    internal ServerClient(AppSettings settings, PlaybackReporter reporter)
     {
         _settings = settings;
+        _reporter = reporter;
     }
 
     public bool IsConnected => _ws?.State == WebSocketState.Open;
@@ -192,15 +194,11 @@ public class ServerClient : IPlayerChannel
         await _ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None);
     }
 
-    public Task ReportPlaying(string callId)
-    {
-        return SendAsync(new { type = "call.playing", call_id = callId });
-    }
+    public Task<PlaybackReportResult> ReportPlaybackAsync(PlaybackReport report, CancellationToken token = default)
+        => _reporter.SendAsync(report, token);
 
-    public Task ReportPlayed(string callId)
-    {
-        return SendAsync(new { type = "call.played", call_id = callId });
-    }
+    public Task ReportStatusAsync(PlayerStatusSnapshot status, CancellationToken token = default)
+        => _reporter.StatusAsync(status, token);
 
     public void Stop()
     {

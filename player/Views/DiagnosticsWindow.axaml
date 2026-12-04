@@ -1,0 +1,42 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Molecule.Player.Views.DiagnosticsWindow"
+        Icon="/Assets/app.png"
+        Width="520" Height="680" MinWidth="480" MinHeight="600"
+        WindowStartupLocation="CenterOwner"
+        Title="Molecule · 诊断">
+    <ScrollViewer>
+        <StackPanel Spacing="14" Margin="24">
+            <TextBlock Text="运行诊断" FontSize="24" FontWeight="Bold" />
+            <TextBlock Text="实时状态每秒刷新。服务器、音频与通知检查需点按后执行。"
+                       FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+
+            <StackPanel Spacing="7">
+                <TextBlock Text="本机与连接" FontSize="14" FontWeight="SemiBold" />
+                <TextBlock x:Name="RuntimeText" FontSize="12" TextWrapping="Wrap" />
+                <TextBlock x:Name="ConfigText" FontSize="12" TextWrapping="Wrap" />
+                <TextBlock x:Name="ClassIslandText" FontSize="12" TextWrapping="Wrap" />
+                <TextBlock x:Name="ChannelText" FontSize="12" TextWrapping="Wrap" />
+                <TextBlock x:Name="ReportText" FontSize="12" TextWrapping="Wrap" />
+                <TextBlock x:Name="ToastText" FontSize="12" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="手动检查" FontSize="14" FontWeight="SemiBold" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="ServerButton" Content="检查服务器" Click="OnServerCheckClicked" />
+                    <Button x:Name="AudioButton" Content="试听音频" Click="OnAudioClicked" />
+                    <Button x:Name="ToastButton" Content="发送测试通知" Click="OnToastClicked" />
+                </StackPanel>
+                <TextBlock x:Name="ServerResultText" FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+                <TextBlock x:Name="AudioResultText" FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+                <TextBlock x:Name="ToastResultText" FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Button x:Name="ExportButton" Content="导出脱敏诊断" FontSize="14" FontWeight="SemiBold"
+                    Background="#0A84FF" Foreground="White" CornerRadius="10" Padding="12,9"
+                    Click="OnExportClicked" />
+            <TextBlock x:Name="ExportResultText" FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+        </StackPanel>
+    </ScrollViewer>
+</Window>

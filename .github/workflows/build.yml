@@ -143,6 +143,9 @@ jobs:
 
       # csproj 已设 PublishSingleFile / SelfContained / RuntimeIdentifier=win-x64,
       # 这里显式声明一遍是为了让 workflow 自身可读;-o 直接输出到发布目录,省去复制
+      - name: 校验播放器回执与状态机
+        run: dotnet run --project player-tests/PlayerReports.Tests.csproj
+
       - name: 发布 win-x64 自包含单文件
         run: dotnet publish player/Player.csproj -c Release -r win-x64 --self-contained true -o publish/player
 

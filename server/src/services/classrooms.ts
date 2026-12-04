@@ -6,6 +6,26 @@ export interface ClassroomStatus {
     classid: string;
     name: string;
     online: boolean;
+    last_seen_at: string | null;
+    player_status: Record<string, unknown> | null;
+    player_status_at: string | null;
+}
+
+function dateString(value: unknown): string | null {
+    return value instanceof Date ? value.toISOString() : value == null ? null : String(value);
+}
+
+function toStatus(row: any, online: boolean): ClassroomStatus {
+    let playerStatus: Record<string, unknown> | null = null;
+    if (typeof row.player_status === 'string') {
+        try { playerStatus = JSON.parse(row.player_status); } catch { /* 旧数据不可解析时显示未知 */ }
+    }
+    return {
+        classid: String(row.classid), name: row.name, online,
+        last_seen_at: dateString(row.last_seen_at),
+        player_status: playerStatus,
+        player_status_at: dateString(row.player_status_at),
+    };
 }
 
 export async function registerClassroom(name?: string): Promise<{ classid: string; name: string }> {
@@ -48,22 +68,22 @@ export async function getClassroom(classid: string): Promise<{ classid: string; 
 }
 
 export async function getClassroomStatus(classid: string): Promise<ClassroomStatus> {
-    const {rows} = await pool.query(`SELECT classid, name
+    const {rows} = await pool.query(`SELECT classid, name, last_seen_at, player_status, player_status_at
                                      FROM classrooms
                                      WHERE classid = $1`, [classid]);
     if (rows.length === 0) throw new Error('教室不存在');
-    return {classid: rows[0].classid, name: rows[0].name, online: await isOnline(classid)};
+    return toStatus(rows[0], await isOnline(classid));
 }
 
 export async function listClassrooms(): Promise<ClassroomStatus[]> {
     // 在线集合一次查完,避免逐条 isOnline 造成 N+1(教室数量多时差异明显)
     const [{rows}, online] = await Promise.all([
-        pool.query(`SELECT classid, name
+        pool.query(`SELECT classid, name, last_seen_at, player_status, player_status_at
                     FROM classrooms
                     ORDER BY created_at ASC`),
         listOnlineClassids(),
     ]);
-    return rows.map((r) => ({classid: r.classid, name: r.name, online: online.has(String(r.classid))}));
+    return rows.map((r) => toStatus(r, online.has(String(r.classid))));
 }
 
 export async function renameClassroom(classid: string, name: string): Promise<void> {

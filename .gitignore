@@ -16,6 +16,8 @@ teacher/.vite/
 player/bin/
 player/obj/
 player/*.user
+player-tests/bin/
+player-tests/obj/
 *.suo
 
 # .esproj(JavaScript 项目系统)中间产物

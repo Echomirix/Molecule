@@ -16,6 +16,10 @@ function rowToCall(r: any): CallRow {
         location: r.location,
         teacher_name: r.teacher_name,
         status: r.status,
+        playback_revision: Number(r.playback_revision ?? 0),
+        playback_id: r.playback_id ?? null,
+        playback_started_at: r.playback_started_at instanceof Date ? r.playback_started_at.toISOString() : (r.playback_started_at ?? null),
+        playback_heartbeat_at: r.playback_heartbeat_at instanceof Date ? r.playback_heartbeat_at.toISOString() : (r.playback_heartbeat_at ?? null),
         created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
         pushed_at: r.pushed_at instanceof Date ? r.pushed_at.toISOString() : (r.pushed_at ? String(r.pushed_at) : null),
         played_at: r.played_at instanceof Date ? r.played_at.toISOString() : (r.played_at ? String(r.played_at) : null),
@@ -140,7 +144,11 @@ export async function requeueCall(callId: string): Promise<CallRow> {
              pending_expire_at = NULL,
              pushed_at         = $2,
              played_at         = NULL,
-             cancelled_at      = NULL
+             cancelled_at      = NULL,
+             playback_revision = playback_revision + 1,
+             playback_id = NULL,
+             playback_started_at = NULL,
+             playback_heartbeat_at = NULL
          WHERE id = $1
            AND status IN ('played', 'cancelled') RETURNING *`,
         [callId, new Date()],
@@ -223,65 +231,92 @@ export async function listQueued(classid: string): Promise<CallRow[]> {
     return rows.map(rowToCall);
 }
 
-/** 教室播报端上报:开始播报某条 */
-export async function markPlaying(callId: string, classid: string): Promise<void> {
-    await pool.query(
-        `UPDATE calls
-         SET status = 'playing'
-         WHERE id = $1
-           AND classid = $2
-           AND status = 'queued'`,
+export type PlaybackEvent = 'playing' | 'played' | 'heartbeat' | 'interrupted';
+
+/** 原子状态转移使重复回执、撤销及重播后的旧回执不会覆盖新状态。 */
+export async function reportPlayback(callId: string, classid: string, event: PlaybackEvent,
+                                     playbackId: string | null = null, revision: number | null = null): Promise<{accepted: boolean; status?: string}> {
+    const now = new Date();
+    const identity = `(playback_id = $4 OR (CAST($4 AS TEXT) IS NULL AND playback_id IS NULL))`;
+    const revisionGuard = `(CAST($5 AS INTEGER) IS NULL OR playback_revision = $5)`;
+    let sql: string;
+    if (event === 'playing') {
+        sql = `UPDATE calls SET status = 'playing', playback_id = $4,
+               playback_started_at = CASE WHEN status = 'playing' THEN playback_started_at ELSE $3 END,
+               playback_heartbeat_at = $3
+               WHERE id = $1 AND classid = $2 AND ${revisionGuard}
+               AND (status = 'queued' OR (status = 'playing' AND ${identity}))
+               RETURNING status`;
+    } else if (event === 'played') {
+        // queued 可接受丢失 playing 回执，或超时回队后同一次播放的迟到完成。
+        sql = `UPDATE calls SET status = 'played', played_at = $3
+               WHERE id = $1 AND classid = $2 AND ${revisionGuard}
+               AND status IN ('queued', 'playing') AND ${identity}
+               RETURNING status`;
+    } else if (event === 'heartbeat') {
+        sql = `UPDATE calls SET playback_heartbeat_at = $3
+               WHERE id = $1 AND classid = $2 AND ${revisionGuard}
+               AND status = 'playing' AND ${identity}
+               RETURNING status`;
+    } else {
+        sql = `UPDATE calls SET status = 'queued', playback_id = NULL,
+               playback_started_at = NULL, playback_heartbeat_at = NULL
+               WHERE id = $1 AND classid = $2
+               AND (CAST($4 AS INTEGER) IS NULL OR playback_revision = $4)
+               AND status = 'playing'
+               AND (playback_id = $3 OR (CAST($3 AS TEXT) IS NULL AND playback_id IS NULL))
+               RETURNING status`;
+    }
+    const params = event === 'interrupted'
+        ? [callId, classid, playbackId, revision]
+        : [callId, classid, now, playbackId, revision];
+    const {rows} = await pool.query(sql, params);
+    if (rows.length > 0) {
+        if (event !== 'heartbeat') broadcastQueueUpdated(classid);
+        return {accepted: true, status: rows[0].status};
+    }
+    const {rows: current} = await pool.query(
+        'SELECT status, playback_revision, playback_id FROM calls WHERE id = $1 AND classid = $2',
         [callId, classid],
     );
-    broadcastQueueUpdated(classid);
+    const row = current[0];
+    if (!row) return {accepted: false};
+    const same = (revision === null || Number(row.playback_revision) === revision) && row.playback_id === playbackId;
+    return {accepted: event === 'played' && row.status === 'played' && same, status: row.status};
 }
 
-/** 教室播报端上报:播报完成 */
+/** 兼容旧版 WebSocket 客户端。 */
+export async function markPlaying(callId: string, classid: string): Promise<void> {
+    await reportPlayback(callId, classid, 'playing');
+}
+
 export async function markPlayed(callId: string, classid: string): Promise<void> {
-    // 条件放宽到 ('playing','queued'):
-    // 教室播报端的 call.playing 上报可能因 WebSocket 未就绪而丢失(ServerClient 会静默返回),
-    // 此时服务端仍认为该条是 queued。若这里严格要求 status='playing',
-    // 播完的呼叫就既不更新也不广播,永远停在"待播" —— 这正是"队列不更新,
-    // 只有发下一条广播时才刷新"的成因。教室播报端明确报了 played,就应当落库并广播。
-    const {rows} = await pool.query(
-        `UPDATE calls
-         SET status = 'played',
-             played_at = $3
-         WHERE id = $1
-           AND classid = $2
-           AND status IN ('playing', 'queued') RETURNING classid`,
-        [callId, classid, new Date()],
-    );
-    if (rows.length > 0) broadcastQueueUpdated(rows[0].classid);
+    await reportPlayback(callId, classid, 'played');
 }
 
-/** 教室播报端上线:重置该教室所有 playing -> queued(防崩溃遗留卡死) */
+/** 重连只恢复已过期租约；有效播放由原连接或播放器继续完成。 */
 export async function resetPlayingOnConnect(classid: string): Promise<void> {
-    const {rowCount} = await pool.query(
-        `UPDATE calls
-         SET status = 'queued'
-         WHERE classid = $1
-           AND status = 'playing'`,
-        [classid],
-    );
-    // 播放中的条目被退回队列,教师端显示也要跟着变
-    if ((rowCount ?? 0) > 0) broadcastQueueUpdated(classid);
+    await recoverPlayingTimeout(classid);
 }
 
-/** playing 超时回退:30 秒未确认 played -> queued(方案 §6) */
-export async function recoverPlayingTimeout(): Promise<number> {
+/** 30 秒无播放心跳时回队；旧数据缺少时间戳时安全恢复。 */
+export async function recoverPlayingTimeout(classid?: string): Promise<number> {
+    const scope = classid === undefined ? '' : ' AND classid = $2';
+    const params = classid === undefined ? [new Date(Date.now() - 30_000)] : [new Date(Date.now() - 30_000), classid];
     const {rows} = await pool.query(
-        `UPDATE calls
-         SET status = 'queued'
-         WHERE status = 'playing'
-           AND pushed_at IS NOT NULL
-           AND pushed_at < $1
-         RETURNING classid`,
-        // 30 秒前的时间点,应用层算好(D1/SQLite 没有 now() - interval)
-        [new Date(Date.now() - 30_000)],
+        `UPDATE calls SET status = 'queued'
+         WHERE status = 'playing'${scope}
+           AND (COALESCE(playback_heartbeat_at, playback_started_at) < $1
+                OR (playback_heartbeat_at IS NULL AND playback_started_at IS NULL))
+         RETURNING *`, params,
     );
-    // 回退会让条目重新出现在 教师端队列里,逐教室广播
-    for (const r of rows) broadcastQueueUpdated(r.classid);
+    const classrooms = new Set<string>();
+    for (const row of rows) {
+        const call = rowToCall(row);
+        broadcastCallCreated(call);
+        classrooms.add(call.classid);
+    }
+    for (const id of classrooms) broadcastQueueUpdated(id);
     return rows.length;
 }
 

@@ -34,6 +34,10 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _autoCollapseTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
 
     private readonly DispatcherTimer _longPressTimer = new() { Interval = LongPressDelay };
+    private readonly DispatcherTimer _playbackStatusTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private DateTime _lastStatusAttemptUtc = DateTime.MinValue;
+    private string? _lastStatusKey;
+    private bool _sendingPlaybackStatus;
     private bool _disposed;
     private int _dragStartCursorY; // 进入拖动时的光标 Y(设备像素)
     private int _dragStartY; // 进入拖动时的窗口 Y(设备像素)
@@ -139,6 +143,8 @@ public partial class MainWindow : Window
         Win32.HideFromAltTab(this); // 从 Alt+Tab 隐藏(工具型浮窗)
         _ = App.Channel.StartAsync();
         _ = App.Ipc.StartAsync();
+        _playbackStatusTimer.Tick += OnPlaybackStatusTick;
+        _playbackStatusTimer.Start();
 
         // 首次启动(从未点过"保存")时自动弹出设置引导
         if (App.Settings.NeedsSetup) OpenSettings();
@@ -150,6 +156,37 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             Hide();
+        }
+    }
+
+    private async void OnPlaybackStatusTick(object? sender, EventArgs e)
+    {
+        if (_disposed || _sendingPlaybackStatus) return;
+        var snapshot = App.Player.StatusSnapshot;
+        var key = $"{snapshot.Phase}|{snapshot.Reason}|{snapshot.QueueCount}|{snapshot.ClassIslandConnected}";
+        var idlePolling = App.Settings.EdgeMode && App.Settings.PollOnlyWhenBreaking &&
+                          App.Ipc.CanJudgeDismiss && App.Player.Phase == PlayerPhase.InClass;
+        var intervalSeconds = idlePolling ? App.Settings.IdlePollIntervalSafe
+            : App.Settings.EdgeMode ? App.Settings.PollIntervalSafe : 30;
+        var changed = key != _lastStatusKey;
+        var elapsed = DateTime.UtcNow - _lastStatusAttemptUtc;
+        if (elapsed < TimeSpan.FromSeconds(2)) return;
+        if (!changed && (intervalSeconds == 0 || elapsed < TimeSpan.FromSeconds(intervalSeconds))) return;
+
+        _lastStatusKey = key;
+        _lastStatusAttemptUtc = DateTime.UtcNow;
+        _sendingPlaybackStatus = true;
+        try
+        {
+            await App.Channel.ReportStatusAsync(snapshot);
+        }
+        catch
+        {
+            // 状态展示失败后等待下轮刷新，播放结果由独立的回执队列处理。
+        }
+        finally
+        {
+            _sendingPlaybackStatus = false;
         }
     }
 
@@ -406,6 +443,7 @@ public partial class MainWindow : Window
     {
         _disposed = true;
         _autoCollapseTimer.Stop();
+        _playbackStatusTimer.Stop();
         Win32.SetTaskbarVisible(true); // 兜底恢复任务栏(全屏播报中退出时)
         App.Player?.Dispose();
         App.Ipc?.Dispose();

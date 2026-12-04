@@ -122,6 +122,10 @@ ALTER TABLE calls
     ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'call';
 ALTER TABLE calls
     ADD COLUMN IF NOT EXISTS content text NOT NULL DEFAULT '';
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS playback_revision integer NOT NULL DEFAULT 0;
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS playback_id text;
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS playback_started_at timestamptz;
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS playback_heartbeat_at timestamptz;
 ALTER TABLE calls
     ALTER COLUMN student_name SET DEFAULT '';
 DO
@@ -301,6 +305,8 @@ CREATE TABLE IF NOT EXISTS audit_logs
 -- 换成持久化时间戳后两种模式共用一套判定,也不再受单进程内存限制。
 ALTER TABLE classrooms
     ADD COLUMN IF NOT EXISTS last_seen_at timestamptz;
+ALTER TABLE classrooms ADD COLUMN IF NOT EXISTS player_status text;
+ALTER TABLE classrooms ADD COLUMN IF NOT EXISTS player_status_at timestamptz;
 
 -- 面向 教室播报端的指令队列(dismiss=确认下课 / on_class=确认上课)。
 -- 原实现只有"写接口 → WebSocket 推送"一步;轮询模式没有推送通道,

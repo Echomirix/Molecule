@@ -35,6 +35,10 @@ export interface CallRow {
     location: string;
     teacher_name: string;
     status: CallStatus;
+    playback_revision: number;
+    playback_id: string | null;
+    playback_started_at: string | null;
+    playback_heartbeat_at: string | null;
     created_at: string;
     pushed_at: string | null;
     played_at: string | null;

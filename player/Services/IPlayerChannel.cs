@@ -42,11 +42,11 @@ public interface IPlayerChannel
     /// </summary>
     void SetIdle(bool idle);
 
-    /// <summary>上报:开始播报某条</summary>
-    Task ReportPlaying(string callId);
+    /// <summary>可靠 HTTP 播报确认；只有服务端接受 playing 后才允许播放。</summary>
+    Task<PlaybackReportResult> ReportPlaybackAsync(PlaybackReport report, CancellationToken token = default);
 
-    /// <summary>上报:播报完成</summary>
-    Task ReportPlayed(string callId);
+    /// <summary>尽力上报当前状态。</summary>
+    Task ReportStatusAsync(PlayerStatusSnapshot status, CancellationToken token = default);
 
     /// <summary>停止并释放资源</summary>
     void Stop();

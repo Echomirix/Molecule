@@ -1,7 +1,8 @@
 import {Hono} from 'hono';
+import {pool} from '../db.js';
 import {HttpError} from '../middleware.js';
 import {ensureClassroom} from '../services/classrooms.js';
-import {listCancelledSince, listQueued, markPlayed, markPlaying, recoverLegacyPending} from '../services/calls.js';
+import {listCancelledSince, listQueued, reportPlayback, recoverLegacyPending, type PlaybackEvent} from '../services/calls.js';
 import {takePendingCommands} from '../services/playerCommands.js';
 import {touchClassroom} from '../services/presence.js';
 
@@ -67,13 +68,42 @@ playerRouter.get('/ping', async (c) => {
     return c.json({ok: true});
 });
 
+/** 持久化播放器等待原因与连接诊断，兼作在线心跳。 */
+playerRouter.post('/status', async (c) => {
+    const body: any = await c.req.json().catch(() => ({}));
+    const classid = String(body?.classid ?? '');
+    if (!UUID_RE.test(classid)) throw new HttpError(400, 'classid 必须是 UUID');
+    const snapshot = body?.snapshot;
+    const phases = ['in_class', 'buffering', 'breaking', 'after_school'];
+    const reasons = ['on_class', 'waiting_confirmation', 'waiting_schedule', 'buffering',
+        'near_class', 'playing', 'idle', 'offline'];
+    if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)
+        || !phases.includes(snapshot.phase)
+        || !reasons.includes(snapshot.reason)
+        || !Number.isInteger(snapshot.queue_count) || snapshot.queue_count < 0 || snapshot.queue_count > 10000
+        || typeof snapshot.buffer_seconds !== 'number' || !Number.isFinite(snapshot.buffer_seconds)
+        || snapshot.buffer_seconds < 0 || snapshot.buffer_seconds > 86400
+        || typeof snapshot.classisland_connected !== 'boolean') {
+        throw new HttpError(400, '播放器状态无效');
+    }
+    const value = {
+        phase: snapshot.phase,
+        reason: snapshot.reason,
+        queue_count: snapshot.queue_count,
+        buffer_seconds: snapshot.buffer_seconds,
+        classisland_connected: snapshot.classisland_connected,
+    };
+    await ensureClassroom(classid);
+    const now = new Date();
+    await pool.query(`UPDATE classrooms SET player_status = $2, player_status_at = $3, last_seen_at = $3
+                      WHERE classid = $1`, [classid, JSON.stringify(value), now]);
+    return c.json({ok: true});
+});
+
 /**
- * POST /api/player/report — 教室播报端上报播放状态(轮询模式)
- * body: { classid, call_id, event: 'playing' | 'played' }
- *
- * WebSocket 模式下这两个事件走上行消息(见 ws.ts 的 handleSMessage),
- * 轮询模式没有上行通道,因此补一个 HTTP 入口 —— 落到同一对服务函数上,
- * 状态机语义完全一致(含 markPlayed 对 queued 的宽容处理)。
+ * POST /api/player/report — 两种传输模式共用的可确认播放上报。
+ * 旧客户端仍可只发送 classid、call_id、playing/played 事件。
+ * 新客户端附带 playback_id 与 revision，按播放尝试去重并防止旧回执覆盖重播。
  */
 playerRouter.post('/report', async (c) => {
     const body: any = await c.req.json().catch(() => ({}));
@@ -83,15 +113,21 @@ playerRouter.post('/report', async (c) => {
 
     if (!UUID_RE.test(classid)) throw new HttpError(400, 'classid 必须是 UUID');
     if (!callId) throw new HttpError(400, '缺少 call_id');
-    if (event !== 'playing' && event !== 'played') {
-        throw new HttpError(400, "event 必须是 'playing' 或 'played'");
+    if (event !== 'playing' && event !== 'played' && event !== 'heartbeat' && event !== 'interrupted') {
+        throw new HttpError(400, 'event 无效');
+    }
+    const playbackId = body?.playback_id === undefined || body?.playback_id === null ? null : body.playback_id;
+    const revision = body?.revision === undefined || body?.revision === null ? null : body.revision;
+    if (playbackId !== null && (typeof playbackId !== 'string' || playbackId.length < 1 || playbackId.length > 128)) {
+        throw new HttpError(400, 'playback_id 无效');
+    }
+    if (revision !== null && (!Number.isInteger(revision) || revision < 0)) {
+        throw new HttpError(400, 'revision 无效');
     }
 
     // 上报本身也是 教室播报端"活着"的证据(与 sync 一样刷新在线时间)
     await touchClassroom(classid);
 
-    if (event === 'playing') await markPlaying(callId, classid);
-    else await markPlayed(callId, classid);
-
-    return c.json({ok: true});
+    const result = await reportPlayback(callId, classid, event as PlaybackEvent, playbackId, revision);
+    return c.json({ok: true, ...result});
 });

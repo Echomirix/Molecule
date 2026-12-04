@@ -21,6 +21,7 @@ public class CallItem
     public string Location { get; set; } = "办公室";
     public string TeacherName { get; set; } = "";
     public string Status { get; set; } = "queued"; // pending|queued|playing|played|cancelled
+    public int PlaybackRevision { get; set; }
     public string? CreatedAt { get; set; }
 
     /// <summary>是否为通知(而非呼叫学生)</summary>
@@ -52,6 +53,7 @@ public class CallItem
                 Location = el.TryGetProperty("location", out var loc) ? loc.GetString() ?? "办公室" : "办公室",
                 TeacherName = el.TryGetProperty("teacher_name", out var tn) ? tn.GetString() ?? "" : "",
                 Status = el.TryGetProperty("status", out var st) ? st.GetString() ?? "queued" : "queued",
+                PlaybackRevision = el.TryGetProperty("playback_revision", out var rev) && rev.TryGetInt32(out var revision) ? revision : 0,
                 CreatedAt = el.TryGetProperty("created_at", out var ca) ? ca.ToString() : null,
             };
         }

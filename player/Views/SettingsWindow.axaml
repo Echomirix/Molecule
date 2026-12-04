@@ -139,6 +139,10 @@
             </StackPanel>
 
             <!-- 保存 -->
+            <Button Content="运行诊断 / 导出报告" FontSize="13"
+                    Background="#E5E5EA" CornerRadius="10" Padding="12,8"
+                    Click="OnDiagnosticsClicked" />
+
             <Button x:Name="SaveButton" Content="保存" FontSize="16" FontWeight="SemiBold"
                     Background="#0A84FF" Foreground="White" CornerRadius="12"
                     Click="OnSaveClicked" />

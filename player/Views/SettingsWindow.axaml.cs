@@ -3,9 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
-using Avalonia.Platform;
 using Avalonia.VisualTree;
-using NAudio.Wave;
 using Molecule.Player.Models;
 using Molecule.Player.Services;
 using Molecule.Player.Utils;
@@ -80,18 +78,7 @@ public partial class SettingsWindow : Window
 
         try
         {
-            using var audio = AssetLoader.Open(new Uri("avares://ClassCallDisplay/Assets/speech-preview.wav"));
-            using var reader = new WaveFileReader(audio);
-            using var output = new WaveOutEvent();
-            var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            output.PlaybackStopped += (_, args) =>
-            {
-                if (args.Exception is { } error) finished.TrySetException(error);
-                else finished.TrySetResult();
-            };
-            output.Init(SpeechOutput.WithVolume(reader, volume));
-            output.Play();
-            await finished.Task.WaitAsync(cts.Token);
+            await DiagnosticAudio.PlayPreviewAsync(volume, cts.Token);
             SpeechPreviewStatus.Text = $"已按 {volume}% 音量试听。";
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
@@ -121,6 +108,9 @@ public partial class SettingsWindow : Window
         HintText.Foreground = new SolidColorBrush(Color.Parse("#34C759"));
         HintText.Text = "已复制教室编号";
     }
+
+    private void OnDiagnosticsClicked(object? sender, RoutedEventArgs e)
+        => new DiagnosticsWindow().Show(this);
 
     /// <summary>弹出「绑定教师」二维码窗口(二维码内容即本教室编号)</summary>
     private void OnShowBindCodeClicked(object? sender, RoutedEventArgs e)

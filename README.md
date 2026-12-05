@@ -33,10 +33,14 @@
 | 课表不可用 | 确认模式可手动播放，自动模式继续等待课表 |
 | 下课缓冲 | 默认关闭。启用后默认 30 秒，可设置为 0–3600 秒，课表模式下生效 |
 | 课前停止 | 默认 3 分钟，可设置为 0–120 分钟。每条开始前检查，放学阶段免除此限制 |
-| 播报音量 | 0–500%，默认 100%，由应用内采样增益控制 |
-| 试听 | 使用随程序打包的预合成音频，点击后按当前输入值播放 |
+| 自动拉满音量 | 默认开启；正式播报时系统与本程序音量 100%、语音增益 500%，全部语音结束后恢复系统与本程序原音量及静音状态 |
+| 手动播报音量 | 关闭自动拉满后可调 0–500%，默认 100%，由应用内采样增益控制 |
+| 试听 | 使用随程序打包的预合成音频，自动模式下使用 500% 增益，否则按当前输入值播放；不改变系统音量 |
 | 收起全屏 | 双击画面收起，语音继续。系统允许时随后发送通知 |
 | 连接方式 | 常驻服务使用 WebSocket，边缘服务使用 HTTP 轮询，默认每 30 秒同步 |
+| 跨天过期 | 北京时间次日零点后，前一天未播完的呼叫与通知转为“已过期”，不再补播 |
+
+折叠挂件高约 60 DIP，点击整块区域即可展开，左右箭头表示展开和收起方向。展开、折叠有连续动画，展开高度按内容调整；关闭下课确认后不保留按钮占位。
 
 教师端队列和管理后台教室卡片会显示播报端上报的等待原因、状态是否过期及最近在线时间。旧版播报端尚未上报这些字段时，页面会提示等待状态上报。
 
@@ -47,6 +51,8 @@
 语音优先使用 Microsoft Edge 在线朗读接口，失败后尝试 Windows SAPI，再降级为系统提示音。网络、语音包和输出设备会影响实际播报结果。
 
 操作细节见[教室播报端使用指南](docs/教室播报端使用指南.md)。
+
+播放器随包提供 Noto Sans SC 简体中文黑体，统一界面及播报正文的字体。字体来源与许可见[字体说明](player/ThirdParty/noto-sans-sc/NOTICE.md)。设置页采用统一的右侧开关、分组卡片和固定保存区。
 
 ## 本地开发与验证
 
@@ -78,21 +84,27 @@ dotnet build player/Player.csproj
 
 ## 升级播放确认协议
 
-本次协议包含播放修订号、尝试 ID、开始时间、心跳时间和播报端状态快照。先更新服务端并执行数据库迁移，再更新网页和播报端。
+协议包含播放修订号、尝试 ID、开始时间、心跳时间和播报端状态快照，以及跨天过期状态。先更新服务端并执行数据库迁移，再启动新版服务、更新网页和播报端。
 
-PostgreSQL 在 `server/` 运行 `npm run build`、`npm run migrate`。D1 通过 `npm run migrate:d1` 应用 `0002_playback_lease.sql`。普通启动不会为已有 PostgreSQL 数据库自动补齐这些字段。
+PostgreSQL 在 `server/` 运行 `npm run build`、`npm run migrate`，加入 `expired` 枚举与 `expired_at` 等字段。D1 通过 `npm run migrate:d1` 依次应用全部未执行迁移，包括 `0002_playback_lease.sql` 和 `0003_daily_expiry.sql`。已有 PostgreSQL 数据库必须先迁移再重启；普通启动不会补齐字段，缺少过期字段会导致新版服务启动失败。
 
 升级播报端时保留 `settings.json` 及同目录的回执文件。回执文件按服务地址和教室编号隔离。
 
+跨天以北京时间（UTC+8）自然日为准，`pending`、`queued`、`playing` 的昨日记录转为 `expired`，保留历史且拒绝迟到播放回执。Node 每 30 秒、Workers 每分钟清理，相关 API 请求及播放器重连也会兜底检查。新版 Player 在本地零点清队列并停播，断网时同样禁止次日补播；旧版 Player 离线时不能保证及时停播。已播和已撤销状态保留，昨日记录不能重新入队，需要再次发送时创建新呼叫。
+
 ## 发布教室播报端
 
-根目录的 `npm run build:player` 发布到 `publish/player/`。需要将原生依赖也打入 EXE 时，使用以下命令。
+根目录的 `npm run build:player` 将原生依赖打入 EXE，固定发布到 `player/bin/latest/`，后续版本覆盖此目录。等价命令如下。
 
 ```bash
-dotnet publish player/Player.csproj -c Release -r win-x64 --self-contained true -p:IncludeNativeLibrariesForSelfExtract=true -o publish/player
+dotnet publish player/Player.csproj -c Release -r win-x64 --self-contained true -p:IncludeNativeLibrariesForSelfExtract=true -m:1 -o player/bin/latest
 ```
 
 可执行文件名为 `ClassCallDisplay.exe`。普通发布目录可能同时包含原生 DLL，分发时应携带完整发布目录。复制新版到原安装位置时保留 `settings.json`。
+
+本地只保留最新版发布目录；需要压缩交付时，将整个 `latest/` 重新压缩为 `player/bin/ClassCallDisplay-latest.zip` 并覆盖旧压缩包，避免目录与压缩包版本不一致。清理旧构建前，先单独保留其中的 `settings.json` 和 `playback-outbox-*.json`。
+
+Edge 在线语音的 GEC v2 实现移植自 `rany2/edge-tts`，该部分按 LGPLv3 授权，来源与完整许可见 [第三方说明](player/ThirdParty/edge-tts/NOTICE.md)。发布目录保留 `ThirdParty/` 与 `source/player/`，分发时一并携带；后者包含可重编译的播放器源码，不含本机配置。进入 `source/player/` 后可使用相同的 `dotnet publish` 命令重编译。
 
 ## 部署 Node.js/PostgreSQL
 

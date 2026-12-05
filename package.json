@@ -9,7 +9,7 @@
     "build": "npm run build:teacher && npm run build:server",
     "build:teacher": "npm --prefix teacher run build",
     "build:server": "npm --prefix server run build",
-    "build:player": "dotnet publish player/Player.csproj -c Release -r win-x64 --self-contained true -o publish/player",
+    "build:player": "dotnet publish player/Player.csproj -c Release -r win-x64 --self-contained true -p:IncludeNativeLibrariesForSelfExtract=true -m:1 -o player/bin/latest",
     "test": "npm --prefix server test",
     "test:player": "dotnet run --project player-tests/PlayerReports.Tests.csproj",
     "verify": "npm run build:server && npm run verify:d1 && npm run verify:bundle",

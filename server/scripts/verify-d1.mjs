@@ -8,7 +8,7 @@
  * 用法(在 server 目录下):
  *   node scripts/verify-d1.mjs
  */
-import {readFileSync} from 'node:fs';
+import {readFileSync, readdirSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -27,8 +27,9 @@ try {
 }
 
 const db = new DatabaseSync(':memory:');
-db.exec(readFileSync(join(serverRoot, 'migrations', '0001_init.sql'), 'utf8'));
-db.exec(readFileSync(join(serverRoot, 'migrations', '0002_playback_lease.sql'), 'utf8'));
+const migrationsDir = join(serverRoot, 'migrations');
+const migrations = readdirSync(migrationsDir).filter((name) => /^\d+_.*\.sql$/.test(name)).sort();
+for (const name of migrations) db.exec(readFileSync(join(migrationsDir, name), 'utf8'));
 
 let passed = 0;
 const failures = [];
@@ -56,7 +57,7 @@ function insertCalls() {
 
 console.log('== 迁移与时间格式 ==');
 
-check('0001_init.sql 可应用(含 DEFAULT strftime 表达式)', () => {
+check(`${migrations.join('、')} 可应用(含 DEFAULT strftime 表达式)`, () => {
     db.prepare('INSERT INTO classrooms (classid, name) VALUES (?, ?)').run('c1', '测试教室');
     const row = db.prepare('SELECT created_at FROM classrooms WHERE classid = ?').get('c1');
     // 必须与 new Date().toISOString() 逐字符同格式,否则字符串比较会错乱

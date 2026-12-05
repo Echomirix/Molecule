@@ -2,7 +2,7 @@ import type {IncomingMessage, Server} from 'node:http';
 import {WebSocket, WebSocketServer} from 'ws';
 import {pool} from './db.js';
 import {registerC, registerS, unregisterC, unregisterS,} from './services/wsHub.js';
-import {listQueued, markPlayed, markPlaying, resetPlayingOnConnect,} from './services/calls.js';
+import {expireOldCalls, listQueued, markPlayed, markPlaying, resetPlayingOnConnect,} from './services/calls.js';
 import {ensureClassroom} from './services/classrooms.js';
 import {touchClassroom} from './services/presence.js';
 
@@ -100,6 +100,7 @@ function handleSConnection(ws: WebSocket, classid: string): void {
     registerS(classid, ws);
     void (async () => {
         await touchClassroom(classid); // 建连即刷新在线时间(在线判定见 services/presence.ts)
+        await expireOldCalls();
         // 上线时仅回收过期租约，并推送当前 queued 列表补播。
         await resetPlayingOnConnect(classid);
         const queued = await listQueued(classid);

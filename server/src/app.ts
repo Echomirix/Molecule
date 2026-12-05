@@ -10,6 +10,7 @@ import {presetsRouter} from './routes/presets.js';
 import {classroomsRouter} from './routes/classrooms.js';
 import {playerRouter} from './routes/player.js';
 import {adminRouter} from './routes/admin.js';
+import {expireOldCalls} from './services/calls.js';
 
 export interface AppOptions {
     /**
@@ -39,6 +40,12 @@ export function createApp(opts: AppOptions = {}): Hono<AppEnv> {
     // 简单请求日志
     app.use('*', async (c, next) => {
         if (c.req.method !== 'GET') console.log(`[http] ${c.req.method} ${c.req.path}`);
+        await next();
+    });
+
+    app.use('/api/*', async (c, next) => {
+        if (c.req.path.startsWith('/api/calls') || c.req.path.startsWith('/api/player/')
+            || c.req.path.startsWith('/api/admin/calls')) await expireOldCalls();
         await next();
     });
 

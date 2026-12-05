@@ -19,7 +19,7 @@ declare global {
     }
 }
 
-export type CallStatus = 'pending' | 'queued' | 'playing' | 'played' | 'cancelled';
+export type CallStatus = 'pending' | 'queued' | 'playing' | 'played' | 'cancelled' | 'expired';
 
 /** call=呼叫学生,notice=发送通知 */
 export type CallKind = 'call' | 'notice';
@@ -43,6 +43,7 @@ export interface CallRow {
     pushed_at: string | null;
     played_at: string | null;
     cancelled_at: string | null;
+    expired_at: string | null;
 }
 
 export interface ClassroomRow {

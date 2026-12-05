@@ -85,6 +85,9 @@ CREATE TYPE call_status AS ENUM ('pending', 'queued', 'playing', 'played', 'canc
 EXCEPTION WHEN duplicate_object THEN null;
 END $$;
 
+-- 已有数据库需通过 npm run migrate 添加枚举值；启动时若表已存在会跳过 DDL。
+ALTER TYPE call_status ADD VALUE IF NOT EXISTS 'expired';
+
 CREATE TABLE IF NOT EXISTS calls
 (
     id
@@ -126,6 +129,7 @@ ALTER TABLE calls ADD COLUMN IF NOT EXISTS playback_revision integer NOT NULL DE
 ALTER TABLE calls ADD COLUMN IF NOT EXISTS playback_id text;
 ALTER TABLE calls ADD COLUMN IF NOT EXISTS playback_started_at timestamptz;
 ALTER TABLE calls ADD COLUMN IF NOT EXISTS playback_heartbeat_at timestamptz;
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS expired_at timestamptz;
 ALTER TABLE calls
     ALTER COLUMN student_name SET DEFAULT '';
 DO

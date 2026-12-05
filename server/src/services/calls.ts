@@ -24,7 +24,30 @@ function rowToCall(r: any): CallRow {
         pushed_at: r.pushed_at instanceof Date ? r.pushed_at.toISOString() : (r.pushed_at ? String(r.pushed_at) : null),
         played_at: r.played_at instanceof Date ? r.played_at.toISOString() : (r.played_at ? String(r.played_at) : null),
         cancelled_at: r.cancelled_at instanceof Date ? r.cancelled_at.toISOString() : (r.cancelled_at ? String(r.cancelled_at) : null),
+        expired_at: r.expired_at instanceof Date ? r.expired_at.toISOString() : (r.expired_at ? String(r.expired_at) : null),
     };
+}
+
+/** 北京时间当天零点对应的 UTC 时刻；上海当前没有夏令时。 */
+export function startOfBusinessDay(now = new Date()): Date {
+    return new Date(Math.floor((now.getTime() + 8 * 60 * 60_000) / 86_400_000) * 86_400_000 - 8 * 60 * 60_000);
+}
+
+/** 原子地结束跨日仍未播完的记录，并通知在线播报端停播。 */
+export async function expireOldCalls(now = new Date()): Promise<number> {
+    const {rows} = await pool.query(
+        `UPDATE calls SET status = 'expired', expired_at = $2
+         WHERE status IN ('pending', 'queued', 'playing') AND created_at < $1
+         RETURNING *`, [startOfBusinessDay(now), now],
+    );
+    const classrooms = new Set<string>();
+    for (const row of rows) {
+        const call = rowToCall(row);
+        broadcastCallCancel(call);
+        classrooms.add(call.classid);
+    }
+    for (const id of classrooms) broadcastQueueUpdated(id);
+    return rows.length;
 }
 
 /** 创建呼叫或通知，立即入队并推送 教室播报端。 */
@@ -56,14 +79,14 @@ export async function createCall(params: {
 
 /** 升级兼容旧版待处理呼叫。常驻服务启动时恢复全部，轮询时只恢复当前教室。 */
 export async function recoverLegacyPending(classid?: string): Promise<void> {
-    const params = classid === undefined ? [new Date()] : [new Date(), classid];
-    const scope = classid === undefined ? '' : ' AND classid = $2';
+    const params = classid === undefined ? [new Date(), startOfBusinessDay()] : [new Date(), startOfBusinessDay(), classid];
+    const scope = classid === undefined ? '' : ' AND classid = $3';
     const {rows} = await pool.query(
         `UPDATE calls
          SET status = 'queued',
              pushed_at = $1,
              pending_expire_at = NULL
-         WHERE status = 'pending'${scope} RETURNING *`,
+         WHERE status = 'pending' AND created_at >= $2${scope} RETURNING *`,
         params,
     );
 
@@ -91,11 +114,9 @@ export async function listCancelledSince(classid: string, since: Date | null): P
         `SELECT id
          FROM calls
          WHERE classid = $1
-           AND status = 'cancelled'
-           AND cancelled_at IS NOT NULL
-           AND cancelled_at > $2
-         ORDER BY cancelled_at DESC
-         LIMIT 50`,
+           AND status IN ('cancelled', 'expired')
+           AND COALESCE(cancelled_at, expired_at) > $2
+         ORDER BY COALESCE(cancelled_at, expired_at) DESC`,
         [classid, from],
     );
     return rows.map((r) => String(r.id));
@@ -117,8 +138,8 @@ export async function cancelCall(params: {
              cancelled_at = $2
          WHERE id = $1
            AND teacher_id = $3
-           AND status IN ('pending', 'queued', 'playing') RETURNING *`,
-        [params.callId, new Date(), params.teacherId],
+           AND status IN ('pending', 'queued', 'playing') AND created_at >= $4 RETURNING *`,
+        [params.callId, new Date(), params.teacherId, startOfBusinessDay()],
     );
     if (updated.length === 0) throw new HttpError(409, '该呼叫已播报完成或已撤销');
     const call = rowToCall(updated[0]);
@@ -136,7 +157,7 @@ export async function getCall(callId: string): Promise<CallRow> {
     return rowToCall(rows[0]);
 }
 
-/** 复用已播或已撤销的记录，立即重新入队。 */
+/** 当天已播或已撤销的记录才可重新入队。 */
 export async function requeueCall(callId: string): Promise<CallRow> {
     const {rows} = await pool.query(
         `UPDATE calls
@@ -150,11 +171,14 @@ export async function requeueCall(callId: string): Promise<CallRow> {
              playback_started_at = NULL,
              playback_heartbeat_at = NULL
          WHERE id = $1
-           AND status IN ('played', 'cancelled') RETURNING *`,
-        [callId, new Date()],
+           AND status IN ('played', 'cancelled') AND created_at >= $3 RETURNING *`,
+        [callId, new Date(), startOfBusinessDay()],
     );
     if (rows.length === 0) {
-        await getCall(callId);
+        const existing = await getCall(callId);
+        if (new Date(existing.created_at) < startOfBusinessDay() || existing.status === 'expired') {
+            throw new HttpError(409, '该记录已过期，不能重复播报');
+        }
         throw new HttpError(409, '该条已在队列中,无需重复播报');
     }
     const call = rowToCall(rows[0]);
@@ -211,9 +235,9 @@ export async function listQueue(classid: string): Promise<CallRow[]> {
         `SELECT *
          FROM calls
          WHERE classid = $1
-           AND status IN ('pending', 'queued', 'playing')
+           AND status IN ('pending', 'queued', 'playing') AND created_at >= $2
          ORDER BY created_at ASC, id ASC`,
-        [classid],
+        [classid, startOfBusinessDay()],
     );
     return rows.map(rowToCall);
 }
@@ -224,9 +248,9 @@ export async function listQueued(classid: string): Promise<CallRow[]> {
         `SELECT *
          FROM calls
          WHERE classid = $1
-           AND status = 'queued'
+           AND status = 'queued' AND created_at >= $2
          ORDER BY created_at ASC, id ASC`,
-        [classid],
+        [classid, startOfBusinessDay()],
     );
     return rows.map(rowToCall);
 }
@@ -244,37 +268,38 @@ export async function reportPlayback(callId: string, classid: string, event: Pla
         sql = `UPDATE calls SET status = 'playing', playback_id = $4,
                playback_started_at = CASE WHEN status = 'playing' THEN playback_started_at ELSE $3 END,
                playback_heartbeat_at = $3
-               WHERE id = $1 AND classid = $2 AND ${revisionGuard}
+               WHERE id = $1 AND classid = $2 AND created_at >= $6 AND ${revisionGuard}
                AND (status = 'queued' OR (status = 'playing' AND ${identity}))
                RETURNING status`;
     } else if (event === 'played') {
         // queued 可接受丢失 playing 回执，或超时回队后同一次播放的迟到完成。
         sql = `UPDATE calls SET status = 'played', played_at = $3
-               WHERE id = $1 AND classid = $2 AND ${revisionGuard}
+               WHERE id = $1 AND classid = $2 AND created_at >= $6 AND ${revisionGuard}
                AND status IN ('queued', 'playing') AND ${identity}
                RETURNING status`;
     } else if (event === 'heartbeat') {
         sql = `UPDATE calls SET playback_heartbeat_at = $3
-               WHERE id = $1 AND classid = $2 AND ${revisionGuard}
+               WHERE id = $1 AND classid = $2 AND created_at >= $6 AND ${revisionGuard}
                AND status = 'playing' AND ${identity}
                RETURNING status`;
     } else {
         sql = `UPDATE calls SET status = 'queued', playback_id = NULL,
                playback_started_at = NULL, playback_heartbeat_at = NULL
-               WHERE id = $1 AND classid = $2
+               WHERE id = $1 AND classid = $2 AND created_at >= $5
                AND (CAST($4 AS INTEGER) IS NULL OR playback_revision = $4)
                AND status = 'playing'
                AND (playback_id = $3 OR (CAST($3 AS TEXT) IS NULL AND playback_id IS NULL))
                RETURNING status`;
     }
     const params = event === 'interrupted'
-        ? [callId, classid, playbackId, revision]
-        : [callId, classid, now, playbackId, revision];
+        ? [callId, classid, playbackId, revision, startOfBusinessDay(now)]
+        : [callId, classid, now, playbackId, revision, startOfBusinessDay(now)];
     const {rows} = await pool.query(sql, params);
     if (rows.length > 0) {
         if (event !== 'heartbeat') broadcastQueueUpdated(classid);
         return {accepted: true, status: rows[0].status};
     }
+    await expireOldCalls(now);
     const {rows: current} = await pool.query(
         'SELECT status, playback_revision, playback_id FROM calls WHERE id = $1 AND classid = $2',
         [callId, classid],
@@ -302,10 +327,13 @@ export async function resetPlayingOnConnect(classid: string): Promise<void> {
 /** 30 秒无播放心跳时回队；旧数据缺少时间戳时安全恢复。 */
 export async function recoverPlayingTimeout(classid?: string): Promise<number> {
     const scope = classid === undefined ? '' : ' AND classid = $2';
-    const params = classid === undefined ? [new Date(Date.now() - 30_000)] : [new Date(Date.now() - 30_000), classid];
+    const cutoffParam = classid === undefined ? '$2' : '$3';
+    const params = classid === undefined
+        ? [new Date(Date.now() - 30_000), startOfBusinessDay()]
+        : [new Date(Date.now() - 30_000), classid, startOfBusinessDay()];
     const {rows} = await pool.query(
         `UPDATE calls SET status = 'queued'
-         WHERE status = 'playing'${scope}
+         WHERE status = 'playing' AND created_at >= ${cutoffParam}${scope}
            AND (COALESCE(playback_heartbeat_at, playback_started_at) < $1
                 OR (playback_heartbeat_at IS NULL AND playback_started_at IS NULL))
          RETURNING *`, params,
@@ -320,12 +348,12 @@ export async function recoverPlayingTimeout(classid?: string): Promise<number> {
     return rows.length;
 }
 
-/** 30 天历史清理(仅已播/已撤销) */
+/** 30 天历史清理(终态) */
 export async function cleanupHistory(): Promise<number> {
     const {rowCount} = await pool.query(
         `DELETE
          FROM calls
-         WHERE status IN ('played', 'cancelled')
+         WHERE status IN ('played', 'cancelled', 'expired')
            AND created_at < $1`,
         // 30 天前的时间点,应用层算好
         [new Date(Date.now() - 30 * 24 * 60 * 60_000)],

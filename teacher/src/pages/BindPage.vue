@@ -25,7 +25,7 @@ async function doBind() {
     });
     setTeacherToken(res.teacher_token);
     setTeacher({teacher_id: res.teacher_id, teacher_name: res.teacher_name, classrooms: res.classrooms});
-    toast(`欢迎,${res.teacher_name}`, 'success');
+    toast(`欢迎，${res.teacher_name}`, 'success');
     emit('bound');
   } catch (e: any) {
     toast(e.message ?? '绑定失败', 'error');

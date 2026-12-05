@@ -10,7 +10,7 @@ import {PgDriver} from './db/pg.js';
 import {config, HISTORY_RETENTION_DAYS, PLAYING_TIMEOUT_MS} from './config.js';
 import {createApp} from './app.js';
 import {attachWebSocket, startHeartbeat} from './ws.js';
-import {cleanupHistory, recoverLegacyPending, recoverPlayingTimeout} from './services/calls.js';
+import {cleanupHistory, expireOldCalls, recoverLegacyPending, recoverPlayingTimeout} from './services/calls.js';
 import {cleanupPlayerCommands} from './services/playerCommands.js';
 import {ensureSchema} from './schema.js';
 import {ensureInitialAdmin} from './bootstrap.js';
@@ -92,6 +92,7 @@ async function start(): Promise<void> {
 
     await ensureInitialAdmin();
 
+    await expireOldCalls();
     await recoverLegacyPending();
 
     // WS 心跳:定期 Ping 并断开半开连接(原本 startHeartbeat 从未被调用,
@@ -102,9 +103,9 @@ async function start(): Promise<void> {
     if (config.runtime === 'server') {
         // playing 超时回退(每 30s)
         setInterval(() => {
-            recoverPlayingTimeout().then((n) => {
+            expireOldCalls().then(() => recoverPlayingTimeout()).then((n) => {
                 if (n > 0) console.log(`[cron] playing 超时回退 ${n} 条`);
-            }).catch((err) => console.error('[cron] playing 回退失败:', err));
+            }).catch((err) => console.error('[cron] 呼叫过期/playing 回退失败:', err));
         }, PLAYING_TIMEOUT_MS);
 
         // 历史清理(每小时):30 天前的呼叫记录 + 已投递的 教室播报端指令

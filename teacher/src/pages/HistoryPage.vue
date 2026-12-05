@@ -38,7 +38,7 @@ async function load(reset = false) {
   }
   try {
     const r = await api<{ items: Call[]; total: number }>(
-        `/api/calls?classid=${cid}&status=played,cancelled&page=${page.value}&page_size=${pageSize}`,
+        `/api/calls?classid=${cid}&status=played,cancelled,expired&page=${page.value}&page_size=${pageSize}`,
         {kind: 'teacher'},
     );
     if (reset) {
@@ -72,6 +72,17 @@ function onScroll() {
 function fmt(t: string | null) {
   if (!t) return '';
   return new Date(t).toLocaleString('zh-CN', {hour12: false});
+}
+
+function statusLabel(status: string) {
+  const labels: Record<string, string> = {played: '已播', cancelled: '已撤销', expired: '已过期'};
+  return labels[status] || status;
+}
+
+function isToday(timestamp: string) {
+  const shanghaiDay = (value: string | Date) =>
+      new Date(new Date(value).getTime() + 8 * 60 * 60_000).toISOString().slice(0, 10);
+  return shanghaiDay(timestamp) === shanghaiDay(new Date());
 }
 
 // ---- 重复播报 ----
@@ -115,7 +126,7 @@ watch(() => currentClassroom.value?.classid, () => load(true));
   <div class="history-page">
     <div class="page-head">
       <h1 class="title">呼叫历史</h1>
-      <p class="caption">{{ currentClassroom?.name || '' }} · 已播报记录(保留 30 天)</p>
+      <p class="caption">{{ currentClassroom?.name || '' }} · 历史记录(保留 30 天)</p>
     </div>
 
     <div v-if="loading" class="empty">加载中…</div>
@@ -131,8 +142,8 @@ watch(() => currentClassroom.value?.classid, () => load(true));
               <i v-if="c.kind === 'notice'"
                  class="fa-solid fa-bullhorn kind-icon"/>{{ c.kind === 'notice' ? '通知' : c.student_name }}
             </span>
-            <span :class="c.status === 'cancelled' ? 'st-cancelled' : 'st-played'" class="badge">
-              {{ c.status === 'cancelled' ? '已撤销' : '已播' }}
+            <span :class="`st-${c.status}`" class="badge">
+              {{ statusLabel(c.status) }}
             </span>
           </div>
           <div v-if="c.kind === 'notice'" class="item-meta notice-text">{{ c.content }}</div>
@@ -142,7 +153,7 @@ watch(() => currentClassroom.value?.classid, () => load(true));
           </div>
           <div class="item-foot caption">{{ c.teacher_name }} · {{ fmt(c.played_at || c.created_at) }}</div>
           <div class="item-actions">
-            <button class="repeat-btn" @click="openRepeat(c)">
+            <button v-if="c.status !== 'expired' && isToday(c.created_at)" class="repeat-btn" @click="openRepeat(c)">
               <i class="fa-solid fa-rotate-right"/> 重复播报
             </button>
           </div>
@@ -290,6 +301,11 @@ watch(() => currentClassroom.value?.classid, () => load(true));
 .st-cancelled {
   background: rgba(255, 59, 48, 0.12);
   color: var(--red);
+}
+
+.st-expired {
+  background: rgba(142, 142, 147, 0.16);
+  color: var(--text-secondary);
 }
 
 .empty {

@@ -3,7 +3,7 @@ import {D1Driver} from './db/d1.js';
 import type {D1Database} from './db/d1.js';
 import {createApp} from './app.js';
 import {ensureInitialAdmin} from './bootstrap.js';
-import {cleanupHistory, recoverPlayingTimeout} from './services/calls.js';
+import {cleanupHistory, expireOldCalls, recoverPlayingTimeout} from './services/calls.js';
 import {cleanupPlayerCommands} from './services/playerCommands.js';
 
 /**
@@ -84,11 +84,12 @@ export default {
     async scheduled(_event: ScheduledEvent, env: WorkerEnv, ctx: ExecutionContext): Promise<void> {
         setDbDriver(new D1Driver(env.DB));
         ctx.waitUntil((async () => {
+            const expired = await expireOldCalls();
             const rolled = await recoverPlayingTimeout();
             const history = await cleanupHistory();
             const commands = await cleanupPlayerCommands();
-            if (rolled > 0 || history > 0 || commands > 0) {
-                console.log(`[cron] playing 回退 ${rolled} 条,清理历史 ${history} 条,清理指令 ${commands} 条`);
+            if (expired > 0 || rolled > 0 || history > 0 || commands > 0) {
+                console.log(`[cron] 过期 ${expired} 条,playing 回退 ${rolled} 条,清理历史 ${history} 条,清理指令 ${commands} 条`);
             }
         })());
     },

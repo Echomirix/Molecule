@@ -24,7 +24,7 @@ const filterClassroom = ref('');
 const filterTeacher = ref('');
 
 const statusText: Record<string, string> = {
-  pending: '待入队', queued: '待播', playing: '播放中', played: '已播', cancelled: '已撤销',
+  pending: '待入队', queued: '待播', playing: '播放中', played: '已播', cancelled: '已撤销', expired: '已过期',
 };
 
 async function load() {
@@ -200,6 +200,11 @@ function fmt(t: string) {
 .st-cancelled {
   background: rgba(255, 59, 48, 0.12);
   color: var(--red);
+}
+
+.st-expired {
+  background: rgba(142, 142, 147, 0.16);
+  color: var(--text-secondary);
 }
 
 .pager {

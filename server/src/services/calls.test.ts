@@ -8,7 +8,7 @@ import {D1Driver} from '../db/d1.js';
 import {createApp} from '../app.js';
 import {playerRouter} from '../routes/player.js';
 import {getClassroomStatus, listClassrooms} from './classrooms.js';
-import {cancelCall, createCall, listQueued, markPlayed, requeueCall, reportPlayback, recoverPlayingTimeout, resetPlayingOnConnect} from './calls.js';
+import {cancelCall, createCall, expireOldCalls, listQueued, markPlayed, requeueCall, reportPlayback, recoverPlayingTimeout, resetPlayingOnConnect, startOfBusinessDay} from './calls.js';
 
 const classid = '11111111-2222-3333-4444-555555555555';
 const teacherId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
@@ -25,6 +25,7 @@ function setup(t: TestContext) {
     });
     db.exec(readFileSync(new URL('../../migrations/0001_init.sql', import.meta.url), 'utf8'));
     db.exec(readFileSync(new URL('../../migrations/0002_playback_lease.sql', import.meta.url), 'utf8'));
+    db.exec(readFileSync(new URL('../../migrations/0003_daily_expiry.sql', import.meta.url), 'utf8'));
     db.prepare('INSERT INTO classrooms (classid) VALUES (?)').run(classid);
 
     setDbDriver(new D1Driver({
@@ -218,4 +219,83 @@ test('首次轮询立即交付旧版待处理呼叫，且不会重复广播', as
         assert.deepEqual(body.queue.map((call: {status: string}) => call.status), ['queued', 'queued']);
     }
     assert.deepEqual(events, ['入队:1', '入队:2', '刷新队列']);
+});
+
+test('跨北京时间午夜后未完成呼叫与通知过期，广播停播且迟到回执无效', async (t) => {
+    const {db, events} = setup(t);
+    const queued = await createCall(entry);
+    const playing = await createCall({...entry, kind: 'notice', content: '通知'});
+    await reportPlayback(playing.id, classid, 'playing', 'attempt', 0);
+    const pending = await createCall(entry);
+    db.prepare("UPDATE calls SET status = 'pending' WHERE id = ?").run(pending.id);
+    const yesterday = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+    db.prepare('UPDATE calls SET created_at = ? WHERE id IN (?, ?, ?)')
+        .run(yesterday, queued.id, playing.id, pending.id);
+    events.length = 0;
+    assert.equal(await expireOldCalls(), 3);
+    assert.deepEqual(db.prepare('SELECT status FROM calls ORDER BY id').all().map((r) => r.status),
+        ['expired', 'expired', 'expired']);
+    assert.deepEqual(events, [`撤销:${queued.id}`, `撤销:${playing.id}`, `撤销:${pending.id}`, '刷新队列']);
+    for (const event of ['playing', 'played', 'heartbeat', 'interrupted'] as const) {
+        assert.deepEqual(await reportPlayback(playing.id, classid, event, 'attempt', 0),
+            {accepted: false, status: 'expired'});
+    }
+    await assert.rejects(requeueCall(queued.id), /过期|当天/);
+    assert.equal((await listQueued(classid)).length, 0);
+    assert.equal(await expireOldCalls(), 0);
+});
+
+test('北京时间 00:00 为过期边界，已播和已撤销记录保留终态', async (t) => {
+    const {db} = setup(t);
+    assert.equal(startOfBusinessDay(new Date('2026-12-03T15:59:59.999Z')).toISOString(),
+        '2026-12-02T16:00:00.000Z');
+    assert.equal(startOfBusinessDay(new Date('2026-12-03T16:00:00.000Z')).toISOString(),
+        '2026-12-03T16:00:00.000Z');
+    const oldQueued = await createCall(entry);
+    const newQueued = await createCall(entry);
+    const played = await createCall(entry);
+    const cancelled = await createCall(entry);
+    db.prepare('UPDATE calls SET created_at = ? WHERE id IN (?, ?, ?)')
+        .run('2026-12-03T15:59:59.999Z', oldQueued.id, played.id, cancelled.id);
+    db.prepare('UPDATE calls SET created_at = ? WHERE id = ?')
+        .run('2026-12-03T16:00:00.000Z', newQueued.id);
+    db.prepare("UPDATE calls SET status = 'played' WHERE id = ?").run(played.id);
+    db.prepare("UPDATE calls SET status = 'cancelled' WHERE id = ?").run(cancelled.id);
+    assert.equal(await expireOldCalls(new Date('2026-12-03T16:00:00.000Z')), 1);
+    assert.deepEqual(db.prepare('SELECT status FROM calls ORDER BY id').all().map((r) => r.status),
+        ['expired', 'queued', 'played', 'cancelled']);
+});
+
+test('D1 过期迁移保留播放租约和已删除最高 id 的自增高水位', (t) => {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    db.exec('PRAGMA foreign_keys = ON');
+    db.exec(readFileSync(new URL('../../migrations/0001_init.sql', import.meta.url), 'utf8'));
+    db.exec(readFileSync(new URL('../../migrations/0002_playback_lease.sql', import.meta.url), 'utf8'));
+    db.prepare('INSERT INTO classrooms (classid) VALUES (?)').run(classid);
+    db.prepare("INSERT INTO calls (classid, status, playback_revision, playback_id) VALUES (?, 'playing', 3, 'lease')")
+        .run(classid);
+    db.prepare('INSERT INTO calls (classid) VALUES (?)').run(classid);
+    db.prepare('DELETE FROM calls WHERE id = 2').run();
+    assert.equal(db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'calls'").get()?.seq, 2);
+    db.exec(readFileSync(new URL('../../migrations/0003_daily_expiry.sql', import.meta.url), 'utf8'));
+    assert.deepEqual({...db.prepare('SELECT id, status, playback_revision, playback_id, expired_at FROM calls').get()},
+        {id: 1, status: 'playing', playback_revision: 3, playback_id: 'lease', expired_at: null});
+    db.prepare("UPDATE calls SET status = 'expired' WHERE id = 1").run();
+    db.prepare('INSERT INTO calls (classid) VALUES (?)').run(classid);
+    assert.ok(Number(db.prepare('SELECT MAX(id) AS id FROM calls').get()?.id) > 2);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM classrooms WHERE classid = '__calls_sequence_migration__'").get()?.count, 0);
+});
+
+test('轮询请求在 cron 未运行时触发过期并返回停播 id', async (t) => {
+    const {db} = setup(t);
+    const call = await createCall(entry);
+    db.prepare('UPDATE calls SET created_at = ? WHERE id = ?')
+        .run(new Date(Date.now() - 24 * 60 * 60_000).toISOString(), call.id);
+    const response = await createApp().request(`/api/player/sync?classid=${classid}`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.deepEqual(body.queue, []);
+    assert.deepEqual(body.cancelled, [call.id]);
+    assert.equal(db.prepare('SELECT status FROM calls WHERE id = ?').get(call.id)?.status, 'expired');
 });

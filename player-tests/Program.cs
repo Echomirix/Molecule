@@ -4,6 +4,16 @@ using Molecule.Player.Models;
 using Molecule.Player.Services;
 
 await StateMachineChecks.RunAsync();
+VolumeBoostChecks.Run();
+EdgeGecChecks.Run();
+
+var defaultAudioSettings = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
+if (!defaultAudioSettings.MaximizeVolumeDuringPlayback || defaultAudioSettings.PlaybackVolume != 500)
+    throw new Exception("旧配置升级后应默认启用最大播报音量。");
+defaultAudioSettings.MaximizeVolumeDuringPlayback = false;
+defaultAudioSettings.SpeechVolume = 175;
+if (defaultAudioSettings.PlaybackVolume != 175)
+    throw new Exception("关闭自动音量后应使用手动设置的增益。");
 
 var directory = Path.Combine(Path.GetTempPath(), "molecule-reports-test-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(directory);

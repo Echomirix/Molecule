@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Molecule.Player.Views.MainWindow"
         Icon="/Assets/app.png"
-        Width="40" Height="240"
+        Width="40" Height="60" MinHeight="0" MinWidth="0"
         WindowStartupLocation="Manual"
         CanResize="False"
         SystemDecorations="None"
@@ -11,37 +11,28 @@
         TransparencyLevelHint="Transparent"
         Background="Transparent">
 
-    <!-- 展开/收起时窗口尺寸平滑过渡;位置在代码里随尺寸变化逐帧重算,保持右缘锚定 + 垂直居中 -->
-    <Window.Transitions>
-        <Transitions>
-            <DoubleTransition Property="Width" Duration="0:0:0.18" Easing="CubicEaseOut" />
-            <DoubleTransition Property="Height" Duration="0:0:0.18" Easing="CubicEaseOut" />
-        </Transitions>
-    </Window.Transitions>
-
-    <Grid>
+    <!-- 原生窗口尺寸与内容透明度由同一动画驱动，右缘始终贴屏。 -->
+    <Grid ClipToBounds="True">
         <!-- 折叠细条:屏幕右缘半胶囊。点击展开 / 长按拖动(判定在代码里,见 OnWidgetPressed) -->
         <Border x:Name="CollapsedBar"
-                Width="40" Height="240"
-                HorizontalAlignment="Right" VerticalAlignment="Center"
+                ToolTip.Tip="展开播报面板" Cursor="Hand"
+                Width="40" Height="60"
+                HorizontalAlignment="Right" VerticalAlignment="Top"
                 Background="#E8F2F2F7"
                 CornerRadius="16,0,0,16"
-                Padding="6,12">
-            <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                Padding="4,8">
+            <Grid RowDefinitions="Auto,*">
+                <Path x:Name="CollapsedArrow" Grid.Row="1" Data="M 9,1 L 2,8 L 9,15" Stroke="#0A84FF" StrokeThickness="1.8"
+                      Width="9" Height="14" Stretch="Uniform"
+                      HorizontalAlignment="Center" VerticalAlignment="Center" />
                 <!-- 待播角标 -->
                 <Border x:Name="Badge" Background="#FF3B30" CornerRadius="10"
-                        MinWidth="20" Height="20" Padding="4,0"
-                        HorizontalAlignment="Center" IsVisible="False">
-                    <TextBlock x:Name="BadgeText" Text="0" FontSize="11" FontWeight="Bold"
+                        MinWidth="16" Height="16" Padding="3,0" Margin="0,0,0,12"
+                        HorizontalAlignment="Right" VerticalAlignment="Top" IsVisible="False">
+                    <TextBlock x:Name="BadgeText" Text="0" FontSize="9" FontWeight="Bold"
                                Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
-                <!-- 铃铛图标 -->
-                <TextBlock Text="&#xE7ED;" FontFamily="Segoe MDL2 Assets" FontSize="16"
-                           Foreground="#0A84FF" HorizontalAlignment="Center" />
-                <!-- 展开提示箭头(向左) -->
-                <TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="10"
-                           Foreground="#8E8E93" HorizontalAlignment="Center" />
-            </StackPanel>
+            </Grid>
         </Border>
 
         <!-- 展开面板(默认隐藏)。固定尺寸 + 右对齐:窗口尺寸做动画时被裁切,而不是把内容挤压重排。
@@ -55,27 +46,33 @@
                 Background="#F0FFFFFF"
                 CornerRadius="16,0,0,16"
                 Padding="16,12,16,16">
-            <Border.Transitions>
-                <Transitions>
-                    <DoubleTransition Property="Opacity" Duration="0:0:0.18" Easing="CubicEaseOut" />
-                </Transitions>
-            </Border.Transitions>
             <Grid RowDefinitions="Auto,*">
                 <!-- 头部:标题 + 设置 + 收起 -->
-                <Grid ColumnDefinitions="*,Auto,Auto">
-                    <TextBlock Text="Molecule" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" ToolTip.Tip="设置" Background="Transparent"
-                            Content="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="14"
-                            Foreground="#8E8E93" Padding="6" Click="OnSettingsClicked" />
-                    <Button Grid.Column="2" ToolTip.Tip="收起" Background="Transparent"
-                            Content="&#xE70E;" FontFamily="Segoe MDL2 Assets" FontSize="14"
-                            Foreground="#8E8E93" Padding="6" Click="OnCollapseClicked" />
+                <Grid x:Name="ExpandedHeader" ColumnDefinitions="*,Auto,Auto">
+                    <TextBlock Text="Molecule" FontSize="17" FontWeight="Normal" VerticalAlignment="Center" />
+                    <Button x:Name="SettingsButton" Grid.Column="1" ToolTip.Tip="设置" Background="Transparent"
+                            Width="28" Height="28" MinHeight="0" Padding="0"
+                            VerticalAlignment="Center" HorizontalContentAlignment="Center"
+                            VerticalContentAlignment="Center" Click="OnSettingsClicked">
+                        <Canvas Width="16" Height="16">
+                            <Path Data="M 7,1 L 9,1 L 9.7,3.2 L 11,4 L 13.3,3.7 L 14.3,5.5 L 12.7,7.2 L 12.7,8.8 L 14.3,10.5 L 13.3,12.3 L 11,12 L 9.7,12.8 L 9,15 L 7,15 L 6.3,12.8 L 5,12 L 2.7,12.3 L 1.7,10.5 L 3.3,8.8 L 3.3,7.2 L 1.7,5.5 L 2.7,3.7 L 5,4 L 6.3,3.2 Z M 11,8 A 3,3 0 1 1 5,8 A 3,3 0 1 1 11,8"
+                                  Stroke="#8E8E93" StrokeThickness="1.4" />
+                        </Canvas>
+                    </Button>
+                    <Button x:Name="CollapseButton" Grid.Column="2" ToolTip.Tip="收起" Background="Transparent"
+                            Width="28" Height="28" MinHeight="0" Padding="0" VerticalAlignment="Center"
+                            HorizontalContentAlignment="Center"
+                            VerticalContentAlignment="Center" Click="OnCollapseClicked">
+                        <Canvas Width="16" Height="16">
+                            <Path Data="M 5,3 L 10,8 L 5,13" Stroke="#8E8E93" StrokeThickness="1.4" />
+                        </Canvas>
+                    </Button>
                 </Grid>
 
                 <!-- 滚动内容区(内容超出可滚动) -->
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Spacing="12" Margin="0,12,0,0">
-                        <TextBlock x:Name="StatusText" Text="" FontSize="13" Foreground="#8E8E93" TextWrapping="Wrap" />
+                    <StackPanel x:Name="ExpandedContent" Spacing="12" Margin="0,12,0,0">
+                        <TextBlock x:Name="StatusText" Text="" IsVisible="False" FontSize="13" Foreground="#8E8E93" TextWrapping="Wrap" />
 
                         <Border Background="#0A84FF" CornerRadius="12" Padding="14">
                             <StackPanel Spacing="4">

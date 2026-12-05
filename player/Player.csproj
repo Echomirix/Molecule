@@ -24,18 +24,34 @@
     <ItemGroup>
         <!-- 窗口图标与托盘图标(Avalonia 资源:avares://ClassCallDisplay/Assets/app.png) -->
         <AvaloniaResource Include="Assets/app.png" />
+        <AvaloniaResource Include="Assets/app.ico" />
         <AvaloniaResource Include="Assets/speech-preview.wav" />
+        <AvaloniaResource Include="Assets/Fonts/*.otf" />
     </ItemGroup>
 
     <ItemGroup>
         <PackageReference Include="Avalonia" Version="11.1.3" />
         <PackageReference Include="Avalonia.Desktop" Version="11.1.3" />
         <PackageReference Include="Avalonia.Themes.Fluent" Version="11.1.3" />
-        <PackageReference Include="Avalonia.Fonts.Inter" Version="11.1.3" />
         <PackageReference Include="ClassIsland.Shared.Ipc" Version="1.5.0.0" />
         <PackageReference Include="NAudio" Version="2.2.1" />
         <PackageReference Include="QRCoder" Version="1.8.0" />
         <PackageReference Include="System.Speech" Version="9.0.0" />
     </ItemGroup>
+
+    <ItemGroup>
+        <Content Include="ThirdParty/**/*" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+
+    <!-- 随包保留第三方许可和可重编译的播放器源码，不携带本机配置或生成目录。 -->
+    <Target Name="PublishPlayerSource" AfterTargets="Publish">
+        <ItemGroup>
+            <PlayerSource Include="**/*.cs;**/*.axaml;Player.csproj;app.manifest;Assets/**/*;ThirdParty/**/*"
+                          Exclude="bin/**/*;obj/**/*" />
+        </ItemGroup>
+        <Copy SourceFiles="@(PlayerSource)"
+              DestinationFiles="@(PlayerSource->'$(PublishDir)source/player/%(Identity)')"
+              SkipUnchangedFiles="true" />
+    </Target>
 
 </Project>

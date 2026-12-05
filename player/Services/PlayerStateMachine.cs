@@ -12,6 +12,8 @@ public class PlayerStateMachine : IDisposable
     private readonly TtsService _tts;
     private readonly AppSettings _settings;
     private readonly TimeProvider _timeProvider;
+    private readonly SynchronizationContext? _expiryContext;
+    private readonly ITimer _expiryTimer;
     private readonly Queue<CallItem> _queue = new();
 
     private CancellationTokenSource? _bufferCts;
@@ -36,6 +38,9 @@ public class PlayerStateMachine : IDisposable
         _tts = tts;
         _settings = settings;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _expiryContext = SynchronizationContext.Current;
+        _expiryTimer = _timeProvider.CreateTimer(_ => QueueDayBoundary(), null,
+            TimeUntilNextShanghaiDay(), Timeout.InfiniteTimeSpan);
 
         _server.OnCallCreated += OnCallCreated;
         _server.OnCallCancel += OnCallCancel;
@@ -74,6 +79,8 @@ public class PlayerStateMachine : IDisposable
 
     private void OnCallCreated(CallItem call)
     {
+        RemoveExpiredCalls();
+        if (call.IsExpired(_timeProvider.GetUtcNow())) return;
         if (_playing?.Id == call.Id || _queue.Any(c => c.Id == call.Id) || _completed.Contains(Key(call))) return;
 
         _queue.Enqueue(call);
@@ -94,7 +101,7 @@ public class PlayerStateMachine : IDisposable
         if (_playing?.Id == call.Id)
         {
             StopPlaying(false);
-            SetStatus("呼叫已撤销");
+            SetStatus(call.Status == "expired" ? "呼叫已过期" : "呼叫已撤销");
             TryStartPlayLoop();
         }
 
@@ -104,11 +111,12 @@ public class PlayerStateMachine : IDisposable
     private void OnQueueSync(List<CallItem> calls)
     {
         if (_disposed) return;
+        RemoveExpiredCalls();
         _queue.Clear();
         var ids = new HashSet<string>();
         foreach (var call in calls)
         {
-            if (_playing?.Id != call.Id && !_completed.Contains(Key(call)) &&
+            if (!call.IsExpired(_timeProvider.GetUtcNow()) && _playing?.Id != call.Id && !_completed.Contains(Key(call)) &&
                 !(_server is PlayerChannel pending && pending.IsCompletionPending(call.Id, call.PlaybackRevision)) &&
                 ids.Add(call.Id)) _queue.Enqueue(call);
         }
@@ -122,6 +130,62 @@ public class PlayerStateMachine : IDisposable
     {
         try { await channel.FlushReportsAsync(); }
         catch { /* 已完成和待确认的条目已在同步时过滤，失败保留落盘回执。 */ }
+    }
+
+    private TimeSpan TimeUntilNextShanghaiDay()
+    {
+        var now = _timeProvider.GetUtcNow().ToOffset(TimeSpan.FromHours(8));
+        var next = new DateTimeOffset(now.Date.AddDays(1), TimeSpan.FromHours(8));
+        return next - now;
+    }
+
+    private void QueueDayBoundary()
+    {
+        if (Volatile.Read(ref _disposed)) return;
+        try
+        {
+            if (_expiryContext == null) RunDayBoundary();
+            else _expiryContext.Post(static state => ((PlayerStateMachine)state!).RunDayBoundary(), this);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.TraceWarning("过期计时器投递失败：{0}", ex.Message);
+        }
+    }
+
+    private void RunDayBoundary()
+    {
+        if (Volatile.Read(ref _disposed)) return;
+        try { OnDayBoundary(); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("过期检查失败：{0}", ex.Message); }
+    }
+
+    private void OnDayBoundary()
+    {
+        RemoveExpiredCalls();
+        if (Volatile.Read(ref _disposed)) return;
+        try { _expiryTimer.Change(TimeUntilNextShanghaiDay(), Timeout.InfiniteTimeSpan); }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed)) { return; }
+        TryStartPlayLoop();
+    }
+
+    private void RemoveExpiredCalls()
+    {
+        if (_disposed) return;
+        var now = _timeProvider.GetUtcNow();
+        if (_playing?.IsExpired(now) == true)
+        {
+            StopPlaying(false);
+            SetStatus("昨日呼叫已过期，停止播报");
+        }
+
+        var count = _queue.Count;
+        for (var i = 0; i < count; i++)
+        {
+            var call = _queue.Dequeue();
+            if (!call.IsExpired(now)) _queue.Enqueue(call);
+        }
+        if (count != _queue.Count) OnQueueCountChanged?.Invoke(_queue.Count);
     }
 
     private void OnPlayerCommand(string action)
@@ -178,6 +242,7 @@ public class PlayerStateMachine : IDisposable
 
     private void SyncWithSchedule()
     {
+        RemoveExpiredCalls();
         UpdateChannelIdle();
         if (!_ipc.CanJudgeDismiss)
         {
@@ -290,6 +355,8 @@ public class PlayerStateMachine : IDisposable
 
     private void TryStartPlayLoop()
     {
+        if (Volatile.Read(ref _disposed)) return;
+        RemoveExpiredCalls();
         if (_playLoopCts != null || _queue.Count == 0 ||
             Phase is not (PlayerPhase.Breaking or PlayerPhase.AfterSchool)) return;
 
@@ -312,6 +379,11 @@ public class PlayerStateMachine : IDisposable
             {
                 token.ThrowIfCancellationRequested();
                 var call = _queue.Dequeue();
+                if (call.IsExpired(_timeProvider.GetUtcNow()))
+                {
+                    OnQueueCountChanged?.Invoke(_queue.Count);
+                    continue;
+                }
                 _playing = call;
                 _playbackId = Guid.NewGuid().ToString("N");
                 OnQueueCountChanged?.Invoke(_queue.Count);
@@ -320,6 +392,11 @@ public class PlayerStateMachine : IDisposable
                 PlaybackReportResult acknowledged;
                 while (true)
                 {
+                    if (call.IsExpired(_timeProvider.GetUtcNow()))
+                    {
+                        StopPlaying(false);
+                        token.ThrowIfCancellationRequested();
+                    }
                     try
                     {
                         // 响应丢失时沿用同一次尝试，服务端可幂等确认已接受的 playing。
@@ -340,12 +417,22 @@ public class PlayerStateMachine : IDisposable
                     continue;
                 }
                 token.ThrowIfCancellationRequested();
+                if (call.IsExpired(_timeProvider.GetUtcNow()))
+                {
+                    StopPlaying(false);
+                    token.ThrowIfCancellationRequested();
+                }
                 using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(token);
                 var heartbeat = HeartbeatAsync(call, _playbackId!, heartbeatCts.Token);
                 try
                 {
                 var audioPath = await _tts.SynthesizeAsync(call.SpeechText, token);
                 token.ThrowIfCancellationRequested();
+                if (call.IsExpired(_timeProvider.GetUtcNow()))
+                {
+                    StopPlaying(false);
+                    token.ThrowIfCancellationRequested();
+                }
                 var displaySeconds = EstimateDisplaySeconds(audioPath);
 
                 OnNowPlayingChanged?.Invoke(new PlaybackRequest
@@ -356,6 +443,11 @@ public class PlayerStateMachine : IDisposable
                 });
 
                 await Task.Delay(TimeSpan.FromSeconds(displaySeconds), _timeProvider, token);
+                if (call.IsExpired(_timeProvider.GetUtcNow()))
+                {
+                    StopPlaying(false);
+                    token.ThrowIfCancellationRequested();
+                }
                 MarkCompleted(call);
                 try { await _server.ReportPlaybackAsync(Report(call, "played"), token); }
                 catch (Exception) when (!token.IsCancellationRequested) { SetStatus("播报完成，等待回执重试"); }
@@ -380,8 +472,11 @@ public class PlayerStateMachine : IDisposable
                 {
                     var call = _playing;
                     var report = Report(call, "interrupted");
-                    _queue.Enqueue(call);
-                    OnQueueCountChanged?.Invoke(_queue.Count);
+                    if (!call.IsExpired(_timeProvider.GetUtcNow()))
+                    {
+                        _queue.Enqueue(call);
+                        OnQueueCountChanged?.Invoke(_queue.Count);
+                    }
                     _ = ReportInterruptionAsync(report);
                 }
                 SetStatus("本次播报失败，稍后重试");
@@ -422,6 +517,11 @@ public class PlayerStateMachine : IDisposable
         while (!token.IsCancellationRequested)
         {
             await Task.Delay(TimeSpan.FromSeconds(10), _timeProvider, token);
+            if (call.IsExpired(_timeProvider.GetUtcNow()))
+            {
+                if (_playbackId == playbackId) StopPlaying(false);
+                return;
+            }
             try
             {
                 var result = await _server.ReportPlaybackAsync(
@@ -478,7 +578,7 @@ public class PlayerStateMachine : IDisposable
         {
             var call = _playing;
             var report = Report(call, "interrupted");
-            if (requeue) { _queue.Enqueue(call); OnQueueCountChanged?.Invoke(_queue.Count); }
+            if (requeue && !call.IsExpired(_timeProvider.GetUtcNow())) { _queue.Enqueue(call); OnQueueCountChanged?.Invoke(_queue.Count); }
             _ = ReportInterruptionAsync(report);
         }
         ClearCurrentCall();
@@ -520,7 +620,8 @@ public class PlayerStateMachine : IDisposable
 
     public void Dispose()
     {
-        _disposed = true;
+        Volatile.Write(ref _disposed, true);
+        _expiryTimer.Dispose();
         _server.OnCallCreated -= OnCallCreated;
         _server.OnCallCancel -= OnCallCancel;
         _server.OnQueueSync -= OnQueueSync;

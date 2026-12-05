@@ -15,7 +15,14 @@ internal static class StateMachineChecks
         await QueueSyncFlushKeepsRevisionSemantics();
         await IncomingCallSurvivesReceiptFlush();
         await WaitStatusReasonsAreStable();
-        Console.WriteLine("PlayerStateMachine regression checks passed (7 cases)");
+        await PreviousDayCallIsDropped();
+        await MidnightClearsIdleQueue();
+        await MidnightInterruptsPlayback();
+        await MidnightDuringSynthesisPreventsPlayback();
+        await MidnightStopsPlayingAcknowledgementRetry();
+        await MidnightTimerUsesCapturedContext();
+        await PostedMidnightCallbackDoesNothingAfterDispose();
+        Console.WriteLine("PlayerStateMachine regression checks passed (14 cases)");
     }
 
     private static async Task RejectedAcknowledgementDoesNotPlay()
@@ -189,14 +196,163 @@ internal static class StateMachineChecks
         Check(manual.StatusSnapshot.Reason == "waiting_confirmation", "manual mode waits for confirmation without ClassIsland");
     }
 
+    private static async Task PreviousDayCallIsDropped()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 4, 0, 0, 0, TimeSpan.FromHours(8)));
+        var channel = new PlayerChannel();
+        var ipc = ReadyForBreak();
+        using var machine = Create(channel, ipc, timeProvider: clock);
+        ipc.SetState(TimeState.Breaking);
+        var old = NewCall("old");
+        old.CreatedAt = "2026-12-03T23:59:59+08:00";
+        channel.PublishCall(old);
+        channel.PublishQueue([old]);
+        await Task.Delay(30);
+        Check(machine.StatusSnapshot.QueueCount == 0, "previous-day call must not enter push or sync queue");
+        Check(!channel.Reports.Any(r => r.CallId == old.Id), "expired call must not send playing or played");
+    }
+
+    private static async Task MidnightClearsIdleQueue()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 3, 23, 59, 59, TimeSpan.FromHours(8)));
+        var channel = new PlayerChannel();
+        using var machine = Create(channel, ReadyForBreak(), timeProvider: clock);
+        var call = NewCall("idle-midnight");
+        call.CreatedAt = clock.GetUtcNow().ToString("O");
+        channel.PublishCall(call);
+        Check(machine.StatusSnapshot.QueueCount == 1, "today's waiting call should be queued");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await Eventually(() => machine.StatusSnapshot.QueueCount == 0);
+        Check(!channel.Reports.Any(r => r.Event == "played"), "idle expiry must not report played");
+    }
+
+    private static async Task MidnightInterruptsPlayback()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 3, 23, 59, 59, TimeSpan.FromHours(8)));
+        var channel = new PlayerChannel();
+        var ipc = ReadyForBreak();
+        using var machine = Create(channel, ipc, timeProvider: clock);
+        var stopped = false;
+        machine.OnNowPlayingChanged += request => { if (request == null) stopped = true; };
+        var call = NewCall("playing-midnight");
+        call.CreatedAt = clock.GetUtcNow().ToString("O");
+        channel.PublishCall(call);
+        ipc.SetState(TimeState.Breaking);
+        await Eventually(() => channel.Reports.Any(r => r.Event == "playing"));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await Eventually(() => stopped && channel.Reports.Any(r => r.Event == "interrupted"));
+        Check(machine.StatusSnapshot.QueueCount == 0, "expired playback must not requeue");
+        Check(!channel.Reports.Any(r => r.Event == "played"), "expiry must not report played");
+    }
+
+    private static async Task MidnightDuringSynthesisPreventsPlayback()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 3, 23, 59, 59, TimeSpan.FromHours(8)));
+        var entered = Signal();
+        var release = Signal();
+        var tts = new TtsService { Synthesize = async (_, _) => { entered.SetResult(); await release.Task; return null; } };
+        var channel = new PlayerChannel();
+        var ipc = ReadyForBreak();
+        using var machine = Create(channel, ipc, tts, timeProvider: clock);
+        var playbackCount = 0;
+        machine.OnNowPlayingChanged += request => { if (request != null) playbackCount++; };
+        var call = NewCall("tts-midnight");
+        call.CreatedAt = clock.GetUtcNow().ToString("O");
+        channel.PublishCall(call);
+        ipc.SetState(TimeState.Breaking);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        release.SetResult();
+        await Eventually(() => channel.Reports.Any(r => r.Event == "interrupted"));
+        Check(playbackCount == 0, "TTS finishing after midnight must not start playback");
+        Check(!channel.Reports.Any(r => r.Event == "played"), "TTS expiry must not report played");
+    }
+
+    private static async Task MidnightStopsPlayingAcknowledgementRetry()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 3, 23, 59, 59, TimeSpan.FromHours(8)));
+        var attempts = 0;
+        var channel = new PlayerChannel
+        {
+            Report = (report, _) => report.Event == "playing"
+                ? FailPlaying()
+                : Task.FromResult(new PlaybackReportResult(true, report.Event))
+        };
+        Task<PlaybackReportResult> FailPlaying()
+        {
+            Interlocked.Increment(ref attempts);
+            return Task.FromException<PlaybackReportResult>(new HttpRequestException("offline"));
+        }
+        var ipc = ReadyForBreak();
+        using var machine = Create(channel, ipc, timeProvider: clock);
+        var call = NewCall("retry-midnight");
+        call.CreatedAt = clock.GetUtcNow().ToString("O");
+        channel.PublishCall(call);
+        ipc.SetState(TimeState.Breaking);
+        await Eventually(() => Volatile.Read(ref attempts) == 1);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await Eventually(() => machine.StatusSnapshot.QueueCount == 0);
+        clock.Advance(TimeSpan.FromSeconds(10));
+        await Task.Delay(30);
+        Check(Volatile.Read(ref attempts) == 1, "expired playing acknowledgement must stop retrying");
+        Check(!channel.Reports.Any(r => r.Event == "played"), "expired retry must not report played");
+    }
+
+    private static async Task MidnightTimerUsesCapturedContext()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 3, 23, 59, 59, TimeSpan.FromHours(8)));
+        var context = new BufferedSynchronizationContext();
+        var channel = new PlayerChannel();
+        using var machine = CreateOnContext(channel, ReadyForBreak(), clock, context);
+        var call = NewCall("context-midnight");
+        call.CreatedAt = clock.GetUtcNow().ToString("O");
+        channel.PublishCall(call);
+
+        await Task.Run(() => clock.Advance(TimeSpan.FromSeconds(1)));
+        Check(context.PendingCount == 1, "background timer must post to the captured context");
+        Check(machine.StatusSnapshot.QueueCount == 1, "background timer must not mutate the queue directly");
+        context.Drain();
+        Check(machine.StatusSnapshot.QueueCount == 0, "posted midnight callback must clear expired queue");
+    }
+
+    private static async Task PostedMidnightCallbackDoesNothingAfterDispose()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 3, 23, 59, 59, TimeSpan.FromHours(8)));
+        var context = new BufferedSynchronizationContext();
+        var channel = new PlayerChannel();
+        var machine = CreateOnContext(channel, ReadyForBreak(), clock, context);
+        var call = NewCall("disposed-midnight");
+        call.CreatedAt = clock.GetUtcNow().ToString("O");
+        channel.PublishCall(call);
+
+        await Task.Run(() => clock.Advance(TimeSpan.FromSeconds(1)));
+        Check(context.PendingCount == 1, "timer callback must be queued before disposal");
+        machine.Dispose();
+        context.Drain();
+        Check(machine.StatusSnapshot.QueueCount == 1, "posted callback must not change disposed state machine");
+        Check(context.PendingCount == 0, "disposed callback must not rearm the timer");
+    }
+
+    private static PlayerStateMachine CreateOnContext(PlayerChannel channel, ClassIslandIpc ipc,
+        TimeProvider clock, SynchronizationContext context)
+    {
+        var previous = SynchronizationContext.Current;
+        try
+        {
+            SynchronizationContext.SetSynchronizationContext(context);
+            return Create(channel, ipc, timeProvider: clock);
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
     private static PlayerStateMachine Create(PlayerChannel channel, ClassIslandIpc ipc,
-        TtsService? tts = null, AppSettings? settings = null)
+        TtsService? tts = null, AppSettings? settings = null, TimeProvider? timeProvider = null)
         => new(channel, ipc, tts ?? new TtsService(), settings ?? new AppSettings
         {
             RequireDismissConfirmation = false,
             BufferEnabled = false,
             StopBeforeClassMinutes = 0
-        }, new AcceleratedTimeProvider(10));
+        }, timeProvider ?? new AcceleratedTimeProvider(10));
 
     private static ClassIslandIpc ReadyForBreak()
     {
@@ -259,5 +415,78 @@ internal sealed class AcceleratedTimeProvider(double factor) : TimeProvider
         public bool Change(TimeSpan dueTime, TimeSpan period) => _timer.Change(dueTime, period);
         public void Dispose() => _timer.Dispose();
         public ValueTask DisposeAsync() => _timer.DisposeAsync();
+    }
+}
+
+internal sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider
+{
+    private DateTimeOffset _now = now.ToUniversalTime();
+    private readonly List<ManualTimer> _timers = [];
+
+    public override DateTimeOffset GetUtcNow() => _now;
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        var timer = new ManualTimer(this, callback, state, dueTime, period);
+        _timers.Add(timer);
+        return timer;
+    }
+
+    public void Advance(TimeSpan by)
+    {
+        var target = _now + by;
+        while (true)
+        {
+            var next = _timers.Where(t => t.Due is { } due && due <= target)
+                .OrderBy(t => t.Due).FirstOrDefault();
+            if (next == null) break;
+            _now = next.Due!.Value;
+            next.Fire();
+        }
+        _now = target;
+    }
+
+    private sealed class ManualTimer : ITimer
+    {
+        private readonly ManualTimeProvider _clock;
+        private readonly TimerCallback _callback;
+        private readonly object? _state;
+        private TimeSpan _period;
+        public DateTimeOffset? Due { get; private set; }
+
+        public ManualTimer(ManualTimeProvider clock, TimerCallback callback, object? state, TimeSpan due, TimeSpan period)
+        {
+            _clock = clock;
+            _callback = callback;
+            _state = state;
+            Change(due, period);
+        }
+
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            _period = period;
+            Due = dueTime == Timeout.InfiniteTimeSpan ? null : _clock._now + dueTime;
+            return true;
+        }
+
+        public void Fire()
+        {
+            Due = _period == Timeout.InfiniteTimeSpan ? null : _clock._now + _period;
+            _callback(_state);
+        }
+
+        public void Dispose() => Due = null;
+        public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+    }
+}
+
+internal sealed class BufferedSynchronizationContext : SynchronizationContext
+{
+    private readonly System.Collections.Concurrent.ConcurrentQueue<(SendOrPostCallback Callback, object? State)> _pending = new();
+    public int PendingCount => _pending.Count;
+    public override void Post(SendOrPostCallback callback, object? state) => _pending.Enqueue((callback, state));
+    public void Drain()
+    {
+        while (_pending.TryDequeue(out var work)) work.Callback(work.State);
     }
 }

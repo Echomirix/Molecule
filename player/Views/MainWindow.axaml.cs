@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -15,18 +16,19 @@ public partial class MainWindow : Window
 {
     // 折叠/展开两种尺寸(设备无关像素 DIP)
     private const double CollapsedWidth = 40;
-    private const double CollapsedHeight = 240;
+    private const double CollapsedHeight = 60;
     private const double ExpandedWidth = 320;
-    private const double ExpandedHeight = 480;
+    private static readonly TimeSpan PanelAnimationDuration = TimeSpan.FromMilliseconds(220);
+    private CancellationTokenSource? _panelAnimationCts;
 
-    /// <summary>未满长按前允许的抖动(DIP),超过即取消长按判定</summary>
-    private const double DragMoveTolerance = 8;
+    /// <summary>超过此距离即开始拖动，轻微手抖仍视为点击。</summary>
+    private const double DragMoveTolerance = 6;
 
 
     /// <summary>指针停在面板上时,8 秒内无点击即收回</summary>
     private static readonly TimeSpan AutoCollapseIdle = TimeSpan.FromSeconds(8);
 
-    // ---- 长按拖动(仅垂直,位置持久化到设置) ----
+    // ---- 按住移动或长按拖动(仅垂直,位置持久化到设置) ----
     /// <summary>按住多久算长按(与"点击"区分开)</summary>
     private static readonly TimeSpan LongPressDelay = TimeSpan.FromMilliseconds(300);
 
@@ -41,6 +43,11 @@ public partial class MainWindow : Window
     private bool _disposed;
     private int _dragStartCursorY; // 进入拖动时的光标 Y(设备像素)
     private int _dragStartY; // 进入拖动时的窗口 Y(设备像素)
+    private double? _anchorYDevice; // 折叠挂件中心的屏幕坐标，不随面板高度变化
+    private PixelPoint _pressCursor;
+    private int _pressWindowY;
+    private IPointer? _capturedPointer;
+    private bool _dragMoved;
     private bool _dragging; // 已进入拖动
     private bool _expanded;
     private DateTime _lastActivityUtc = DateTime.UtcNow;
@@ -48,19 +55,19 @@ public partial class MainWindow : Window
     private FullscreenPlayer? _playerWindow;
     private bool _pointerEnteredOnce;
 
-    // 展开状态巡检:指针是否停在面板上 / 展开后是否曾进入过面板(托盘唤起时指针在面板外,需要走 5 秒而非立即收回)
+    // 托盘唤起后指针还在面板外时，走空闲倒计时，不立即收回。
     private bool _pointerInside;
     private bool _positionReady;
-    private Point _pressPoint; // 按下时的窗口内坐标(DIP)
     private bool _pressing; // 指针已按下,等待"长按/点击"判定
     private SettingsWindow? _settingsWindow;
-    private TrayIcon? _trayIcon;
+    private WindowsTrayMenu? _trayMenu;
 
     public MainWindow()
     {
         InitializeComponent();
         Loaded += OnLoaded;
         Closing += OnClosing;
+        Closed += (_, _) => _trayMenu?.Dispose();
 
         // 订阅播放器事件
         App.Player.OnPhaseChanged += OnPhaseChanged;
@@ -71,18 +78,19 @@ public partial class MainWindow : Window
         App.Ipc.OnConnectionChanged += OnIpcConnectionChanged;
         App.Channel.OnConnectionChanged += OnServerConnectionChanged;
 
-        // 自动收回:巡检光标位置 + 5 秒空闲计时
+        // 自动收回:巡检光标位置 + 8 秒空闲计时
         //  - 指针从面板上移开 → 立即收回
-        //  - 指针停在面板上(或托盘唤起后一直没进面板)→ 5 秒内无点击则收回
+        //  - 指针停在面板上(或托盘唤起后一直没进面板)→ 8 秒内无点击则收回
         _autoCollapseTimer.Tick += OnInteractionTick;
         // handledEventsToo: true —— 点击即使已被子控件(如 ScrollViewer)处理也要收到,用于续期
         AddHandler(PointerPressedEvent, OnPanelClicked, handledEventsToo: true);
 
-        // 点击 = 展开;长按 = 拖动(见 OnWidgetPressed / OnWidgetMoved / OnWidgetReleased)
+        // 点击展开；按住移动或长按拖动。
         _longPressTimer.Tick += OnLongPressTick;
         AddHandler(PointerPressedEvent, OnWidgetPressed, handledEventsToo: true);
         AddHandler(PointerMovedEvent, OnWidgetMoved, handledEventsToo: true);
         AddHandler(PointerReleasedEvent, OnWidgetReleased, handledEventsToo: true);
+        PointerCaptureLost += OnWidgetCaptureLost;
 
         // 尺寸动画过程中逐帧把窗口贴回右缘,避免动画期间位置漂移
         SizeChanged += OnWindowSizeChanged;
@@ -95,7 +103,8 @@ public partial class MainWindow : Window
     private void OnInteractionTick(object? sender, EventArgs e)
     {
         if (!_expanded) return;
-        if (_dragging) return; // 拖动中不自动收回
+        if (_pressing || _dragging) return; // 按住及拖动期间不自动收回
+        if (_panelAnimationCts != null) return;
 
         // 面板展开期间让课时信息跟着走(CI 状态每秒都会刷新)
         UpdateIpcStateText();
@@ -107,7 +116,7 @@ public partial class MainWindow : Window
             _pointerInside = inside;
             if (inside)
             {
-                // 指针进入面板:开始"停留 5 秒"的计时
+                // 指针进入面板:重新开始空闲计时。
                 _pointerEnteredOnce = true;
                 _lastActivityUtc = DateTime.UtcNow;
             }
@@ -124,7 +133,7 @@ public partial class MainWindow : Window
 
     private void OnPanelClicked(object? sender, RoutedEventArgs e)
     {
-        // 面板上发生点击 → 5 秒重新计时
+        // 面板上发生点击 → 重新开始空闲计时。
         if (!_expanded) return;
         _lastActivityUtc = DateTime.UtcNow;
     }
@@ -137,6 +146,7 @@ public partial class MainWindow : Window
 
     private void OnLoaded(object? sender, EventArgs e)
     {
+        UpdateExpandedPanelHeight();
         PositionMagnetPanel();
         _positionReady = true;
         SetupTrayIcon();
@@ -152,6 +162,7 @@ public partial class MainWindow : Window
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
+        FinishPointerGesture(savePosition: true);
         if (!_disposed)
         {
             e.Cancel = true;
@@ -205,7 +216,7 @@ public partial class MainWindow : Window
 
     /// <summary>
     ///     按当前尺寸把窗口贴到主屏右缘(展开/收起动画期间逐帧调用)。
-    ///     垂直方向:长按拖动过则用持久化的 PanelY,否则垂直居中。
+    ///     PanelY 始终是折叠挂件顶部；展开时围绕其中心扩展，贴边时只钳制大面板。
     /// </summary>
     private void UpdatePositionForSize()
     {
@@ -215,35 +226,38 @@ public partial class MainWindow : Window
         var scale = screen.Scaling; // 缩放比例
         var wDip = Width;
         var hDip = Height;
-        var hDevice = (int)(hDip * scale);
-
-        var xDevice = bounds.X + bounds.Width - (int)(wDip * scale);
-        var yDevice = App.Settings.PanelY >= 0
-            ? App.Settings.PanelY
-            : bounds.Y + (bounds.Height - hDevice) / 2;
+        var hDevice = (int)Math.Round(hDip * scale);
+        var halfCollapsed = CollapsedHeight * scale / 2;
+        _anchorYDevice ??= App.Settings.PanelY >= 0
+            ? App.Settings.PanelY + halfCollapsed
+            : bounds.Y + bounds.Height / 2d;
+        _anchorYDevice = Math.Clamp(_anchorYDevice.Value, bounds.Y + halfCollapsed,
+            bounds.Y + Math.Max(halfCollapsed, bounds.Height - halfCollapsed));
+        var xDevice = bounds.X + bounds.Width - (int)Math.Round(wDip * scale);
+        var yDevice = (int)Math.Round(_anchorYDevice.Value - hDevice / 2d);
 
         // 钳制:分辨率或缩放变化后,记录的位置可能已落在屏幕外
         var maxY = bounds.Y + Math.Max(0, bounds.Height - hDevice);
         Position = new PixelPoint(xDevice, Math.Clamp(yDevice, bounds.Y, maxY));
+        // 小挂件在动画中仍留在原屏幕位置，避免随大面板的居中或边界钳制滑动。
+        var barTop = (_anchorYDevice.Value - Position.Y) / scale - CollapsedHeight / 2;
+        CollapsedBar.Margin = new Thickness(0, Math.Clamp(barTop, 0, Math.Max(0, Height - CollapsedHeight)), 0, 0);
     }
 
     // ---- 折叠/展开(右缘锚定,宽度与高度同时变化) ----
-    private async void SetExpanded(bool expanded)
+    private void SetExpanded(bool expanded)
     {
         if (_expanded == expanded) return;
         _expanded = expanded;
 
         if (expanded)
         {
-            CollapsedBar.IsVisible = false;
-            ExpandedPanel.IsVisible = true;
-            ExpandedPanel.Opacity = 1; // 触发淡入(XAML 里挂有 Opacity 过渡)
-
             // 立即刷新一次,避免展开后先显示上一次的旧值
             UpdateIpcStateText();
             UpdateBreakingText();
+            UpdateExpandedPanelHeight(animate: false);
 
-            // 记录初始指针状态:点磁吸条展开时指针已在面板上;托盘唤起时在面板外(不立即收回,走 5 秒)
+            // 托盘唤起时指针在面板外，不立即收回。
             _pointerInside = Win32.IsCursorOverWindow(this);
             _pointerEnteredOnce = _pointerInside;
             _lastActivityUtc = DateTime.UtcNow;
@@ -251,38 +265,89 @@ public partial class MainWindow : Window
         }
         else
         {
-            ExpandedPanel.Opacity = 0; // 触发淡出
             _autoCollapseTimer.Stop();
         }
 
-        // 尺寸变化由 XAML 的 Width/Height 过渡平滑驱动;位置随尺寸在 SizeChanged 里逐帧重算
-        Width = expanded ? ExpandedWidth : CollapsedWidth;
-        Height = expanded ? ExpandedHeight : CollapsedHeight;
-        UpdatePositionForSize();
+        _ = AnimatePanelAsync();
+    }
 
-        if (!expanded)
+    /// <summary>按内容测量高度；隐藏下课按钮后不保留空位，小屏幕仍可滚动。</summary>
+    private void UpdateExpandedPanelHeight(bool animate = true)
+    {
+        var width = ExpandedWidth - ExpandedPanel.Padding.Left - ExpandedPanel.Padding.Right;
+        ExpandedHeader.Measure(new Size(width, double.PositiveInfinity));
+        ExpandedContent.Measure(new Size(width, double.PositiveInfinity));
+        var desired = ExpandedHeader.DesiredSize.Height + ExpandedContent.DesiredSize.Height
+                      + ExpandedPanel.Padding.Top + ExpandedPanel.Padding.Bottom;
+        var screen = Screens.Primary;
+        var available = screen == null ? 600 : screen.WorkingArea.Height / screen.Scaling - 16;
+        var height = Math.Clamp(Math.Ceiling(desired), CollapsedHeight, Math.Max(CollapsedHeight, available));
+        if (Math.Abs(ExpandedPanel.Height - height) < 1) return;
+        ExpandedPanel.Height = height;
+        if (_expanded && animate) _ = AnimatePanelAsync();
+    }
+
+    /// <summary>直接驱动原生窗口尺寸和淡入淡出；快速反向操作从当前帧继续。</summary>
+    private async Task AnimatePanelAsync()
+    {
+        _panelAnimationCts?.Cancel();
+        using var cts = new CancellationTokenSource();
+        _panelAnimationCts = cts;
+        var token = cts.Token;
+        var fromWidth = Width;
+        var fromHeight = Height;
+        var fromOpacity = ExpandedPanel.Opacity;
+        var targetWidth = _expanded ? ExpandedWidth : CollapsedWidth;
+        var targetHeight = _expanded ? ExpandedPanel.Height : CollapsedHeight;
+        var targetOpacity = _expanded ? 1d : 0d;
+        CollapsedBar.IsVisible = true;
+        ExpandedPanel.IsVisible = true;
+        CollapsedBar.IsHitTestVisible = !_expanded;
+        ExpandedPanel.IsHitTestVisible = _expanded;
+        var started = Stopwatch.GetTimestamp();
+        try
         {
-            // 等淡出结束再隐藏面板,否则它会盖住折叠条的点击
-            await Task.Delay(200);
-            if (!_expanded)
+            while (true)
             {
-                ExpandedPanel.IsVisible = false;
-                CollapsedBar.IsVisible = true;
+                token.ThrowIfCancellationRequested();
+                var progress = Math.Clamp(Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                                          / PanelAnimationDuration.TotalMilliseconds, 0, 1);
+                var eased = 1 - Math.Pow(1 - progress, 3);
+                Width = fromWidth + (targetWidth - fromWidth) * eased;
+                Height = fromHeight + (targetHeight - fromHeight) * eased;
+                ExpandedPanel.Opacity = fromOpacity + (targetOpacity - fromOpacity) * eased;
+                CollapsedBar.Opacity = 1 - ExpandedPanel.Opacity;
+                UpdatePositionForSize();
+                if (progress >= 1) break;
+                await Task.Delay(16, token);
             }
+
+            ExpandedPanel.IsVisible = _expanded;
+            CollapsedBar.IsVisible = !_expanded;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_panelAnimationCts, cts)) _panelAnimationCts = null;
         }
     }
 
-    // ---- 点击展开 / 长按拖动 / 收起 ----
+    // ---- 点击展开 / 按住拖动 / 收起 ----
 
     /// <summary>按下:只记录起点并开始长按计时(真正的"点击"在松开时判定)</summary>
     private void OnWidgetPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (_dragging) return;
+        if (_pressing || _panelAnimationCts != null) return;
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         if (!CanStartDrag(e.Source as Visual)) return; // 按钮 / 滚动区域不作为拖动把手
 
         _pressing = true;
-        _pressPoint = e.GetPosition(this);
+        _pressCursor = this.PointToScreen(e.GetPosition(this));
+        _pressWindowY = Position.Y;
+        _dragMoved = false;
+        _capturedPointer = e.Pointer;
         _longPressTimer.Stop();
         _longPressTimer.Start();
         // 捕获指针:窗口移动/指针移出窗口后仍能收到 Moved 与 Released
@@ -294,37 +359,37 @@ public partial class MainWindow : Window
         _longPressTimer.Stop();
         if (!_pressing) return;
 
+        StartDragging();
+    }
+
+    private void StartDragging()
+    {
+        _longPressTimer.Stop();
         _dragging = true;
         _lastActivityUtc = DateTime.UtcNow;
         Cursor = new Cursor(StandardCursorType.SizeNorthSouth);
 
-        _dragStartY = Position.Y;
-        _dragStartCursorY = Win32.GetCursorPosition()?.Y ?? 0;
+        _dragStartY = _pressWindowY;
+        _dragStartCursorY = _pressCursor.Y;
     }
 
     private void OnWidgetMoved(object? sender, PointerEventArgs e)
     {
         if (!_pressing) return;
 
+        var cursor = this.PointToScreen(e.GetPosition(this));
         if (!_dragging)
         {
-            // 长按判定期间抖动过大 → 视为误触,取消本次判定
-            var p = e.GetPosition(this);
-            if (Math.Abs(p.X - _pressPoint.X) > DragMoveTolerance ||
-                Math.Abs(p.Y - _pressPoint.Y) > DragMoveTolerance)
-            {
-                _longPressTimer.Stop();
-                _pressing = false;
-                e.Pointer.Capture(null);
-            }
-
-            return;
+            var threshold = DragMoveTolerance * RenderScaling;
+            if (Math.Abs(cursor.X - _pressCursor.X) < threshold &&
+                Math.Abs(cursor.Y - _pressCursor.Y) < threshold) return;
+            StartDragging();
         }
 
         // 拖动中:按光标位移垂直移动窗口
-        var cursor = Win32.GetCursorPosition();
-        if (cursor == null) return;
-        MoveVertically(_dragStartY + (cursor.Value.Y - _dragStartCursorY));
+        var previous = Position;
+        MoveVertically(_dragStartY + (cursor.Y - _dragStartCursorY));
+        _dragMoved |= previous != Position;
         _lastActivityUtc = DateTime.UtcNow;
     }
 
@@ -332,24 +397,38 @@ public partial class MainWindow : Window
     {
         if (!_pressing) return;
 
-        _longPressTimer.Stop();
-        _pressing = false;
-        e.Pointer.Capture(null);
-
-        if (_dragging)
-        {
-            _dragging = false;
-            Cursor = Cursor.Default;
-            // 持久化拖动后的位置
-            App.Settings.PanelY = Position.Y;
-            App.Settings.Save();
-            _lastActivityUtc = DateTime.UtcNow;
-            _pointerInside = true; // 刚交互过,别立刻因"指针离开"收回
-            return;
-        }
+        if (FinishPointerGesture(savePosition: true)) return;
 
         // 未达长按时长 → 普通点击:展开
         if (!_expanded) SetExpanded(true);
+    }
+
+    private void OnWidgetCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_pressing) FinishPointerGesture(savePosition: true);
+    }
+
+    private bool FinishPointerGesture(bool savePosition)
+    {
+        var wasDragging = _dragging;
+        var moved = _dragMoved;
+        var pointer = _capturedPointer;
+        _capturedPointer = null;
+        _pressing = false;
+        _dragging = false;
+        _dragMoved = false;
+        _longPressTimer.Stop();
+        Cursor = Cursor.Default;
+        pointer?.Capture(null);
+        if (savePosition && moved && _anchorYDevice is { } anchor)
+        {
+            App.Settings.PanelY = (int)Math.Round(anchor - CollapsedHeight * RenderScaling / 2);
+            App.Settings.Save();
+        }
+        _lastActivityUtc = DateTime.UtcNow;
+        _pointerInside = Win32.IsCursorOverWindow(this);
+        _pointerEnteredOnce |= _pointerInside;
+        return wasDragging;
     }
 
     /// <summary>按钮与滚动区域(及其子元素)不作为拖动把手,避免和点击/滚动冲突</summary>
@@ -370,10 +449,12 @@ public partial class MainWindow : Window
         var screen = Screens.Primary;
         if (screen == null) return;
         var area = screen.WorkingArea;
-        var hDevice = (int)(Height * screen.Scaling);
+        var hDevice = (int)Math.Round(Height * screen.Scaling);
         var minY = area.Y;
         var maxY = area.Y + Math.Max(0, area.Height - hDevice);
-        Position = new PixelPoint(Position.X, Math.Clamp(yDevice, minY, maxY));
+        var top = Math.Clamp(yDevice, minY, maxY);
+        _anchorYDevice = top + hDevice / 2d;
+        UpdatePositionForSize();
     }
 
     private void OnCollapseClicked(object? sender, RoutedEventArgs e)
@@ -406,29 +487,10 @@ public partial class MainWindow : Window
         _settingsWindow.Activate();
     }
 
-    // ---- 托盘图标(Avalonia 原生 TrayIcon) ----
+    // ---- Windows 原生托盘图标：菜单直接使用屏幕设备像素定位 ----
     private void SetupTrayIcon()
     {
-        var menu = new NativeMenu();
-        var showItem = new NativeMenuItem("显示磁吸盘");
-        showItem.Click += (_, _) => Dispatcher.UIThread.Post(ShowMagnet);
-        var settingsItem = new NativeMenuItem("设置");
-        settingsItem.Click += (_, _) => Dispatcher.UIThread.Post(OpenSettings);
-        var exitItem = new NativeMenuItem("退出");
-        exitItem.Click += (_, _) => Dispatcher.UIThread.Post(ExitApp);
-        menu.Items.Add(showItem);
-        menu.Items.Add(settingsItem);
-        menu.Items.Add(new NativeMenuItemSeparator());
-        menu.Items.Add(exitItem);
-
-        _trayIcon = new TrayIcon
-        {
-            ToolTipText = "Molecule",
-            Icon = this.Icon, // 复用窗口图标(来自 Assets/app.png)
-            Menu = menu,
-            IsVisible = true
-        };
-        _trayIcon.Clicked += (_, _) => Dispatcher.UIThread.Post(ShowMagnet);
+        _trayMenu ??= new WindowsTrayMenu(this, ShowMagnet, OpenSettings, ExitApp);
     }
 
     private void ShowMagnet()
@@ -441,18 +503,17 @@ public partial class MainWindow : Window
 
     private void ExitApp()
     {
+        FinishPointerGesture(savePosition: true);
         _disposed = true;
+        _panelAnimationCts?.Cancel();
         _autoCollapseTimer.Stop();
         _playbackStatusTimer.Stop();
         Win32.SetTaskbarVisible(true); // 兜底恢复任务栏(全屏播报中退出时)
         App.Player?.Dispose();
         App.Ipc?.Dispose();
         App.Channel?.Stop();
-        if (_trayIcon != null)
-        {
-            _trayIcon.IsVisible = false;
-            _trayIcon = null;
-        }
+        _trayMenu?.Dispose();
+        _trayMenu = null;
 
         _playerWindow?.Close();
         _settingsWindow?.Close();
@@ -478,6 +539,7 @@ public partial class MainWindow : Window
             PlayerPhase.AfterSchool => ("放学", "自动播完剩余队列"),
             _ => ("等待下课", "呼叫静默排队")
         };
+        UpdateExpandedPanelHeight();
     }
 
     private void OnNowPlaying(PlaybackRequest? req)
@@ -509,7 +571,12 @@ public partial class MainWindow : Window
 
     private void OnStatusText(string text)
     {
-        Dispatcher.UIThread.Post(() => StatusText.Text = text);
+        Dispatcher.UIThread.Post(() =>
+        {
+            StatusText.Text = text;
+            StatusText.IsVisible = !string.IsNullOrWhiteSpace(text);
+            UpdateExpandedPanelHeight();
+        });
     }
 
     private void OnBufferCountdown(TimeSpan remaining)

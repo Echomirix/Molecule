@@ -35,6 +35,9 @@ public partial class FullscreenPlayer : Window
     private CancellationTokenSource? _audioRepeatCts;
     private string? _audioPath;
     private int _audioRemaining; // 本次播报还剩几遍没播
+    private PlaybackVolumeBoost? _volumeBoost;
+    private DispatcherTimer? _volumeBoostTimer;
+    private int _playbackVolume;
 
     public FullscreenPlayer()
     {
@@ -78,18 +81,17 @@ public partial class FullscreenPlayer : Window
         Position = new PixelPoint(bounds.X, bounds.Y);
     }
 
-    /// <summary>计算涟漪几何：圆心 = 磁吸盘位置（屏幕右缘垂直居中），直径覆盖全屏</summary>
+    /// <summary>计算涟漪几何：圆心位于屏幕上边缘中点，直径覆盖全屏。</summary>
     private void ComputeRippleGeometry()
     {
         var w = Width; // DIP
         var h = Height; // DIP
         if (w <= 0 || h <= 0) return; // 布局未就绪时跳过
 
-        _rippleCenterX = w;
-        _rippleCenterY = h / 2;
-        // 圆心在右缘中点,半径必须够到最远角(左上角):sqrt(w² + (h/2)²),
-        // 再留 5% 余量;否则涟漪扩到最大时左侧会露出一段圆弧(半圆)。
-        var radius = Math.Sqrt(w * w + h / 2 * (h / 2)) * 1.05;
+        _rippleCenterX = w / 2;
+        _rippleCenterY = 0;
+        // 最远点在屏幕底角，留出 5% 余量覆盖整屏。
+        var radius = Math.Sqrt(w / 2 * (w / 2) + h * h) * 1.05;
         _rippleDiameter = radius * 2;
 
         Ripple.Width = _rippleDiameter;
@@ -139,7 +141,7 @@ public partial class FullscreenPlayer : Window
             // 重新计算几何（屏幕尺寸可能变化）
             ComputeRippleGeometry();
 
-            // 涟漪入场：从磁吸盘扩散覆盖全屏
+            // 涟漪入场：从屏幕上边缘中点扩散覆盖全屏
             ContentLayer.Opacity = 0;
             var t0 = RippleScaleTransform;
             t0.ScaleX = 0;
@@ -304,7 +306,19 @@ public partial class FullscreenPlayer : Window
         if (string.IsNullOrEmpty(path)) return;
 
         _audioPath = path;
-        _audioRemaining = App.Settings?.RepeatCountSafe ?? 1;
+        _audioRemaining = App.Settings.RepeatCountSafe;
+        _playbackVolume = App.Settings.PlaybackVolume;
+        if (App.Settings.MaximizeVolumeDuringPlayback)
+        {
+            _volumeBoost = PlaybackVolumeBoost.TryCreate();
+            if (_volumeBoost != null)
+            {
+                // Windows 可能在开始输出后才创建会话，后续轮询补上应用音量。
+                _volumeBoostTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+                _volumeBoostTimer.Tick += (_, _) => _volumeBoost?.BoostCurrentSessions();
+                _volumeBoostTimer.Start();
+            }
+        }
         StartAudioPass();
     }
 
@@ -328,11 +342,14 @@ public partial class FullscreenPlayer : Window
                 var more = _audioRemaining; // 必须在释放资源之前取出(StopAudio 会清零)
                 ReleaseAudioResources();
                 if (more > 0) _ = ScheduleNextAudioPassAsync();
+                else StopAudio();
             });
             _waveOut = waveOut;
 
-            waveOut.Init(SpeechOutput.WithVolume(reader, App.Settings.SpeechVolumeSafe));
+            waveOut.Init(SpeechOutput.WithVolume(reader, _playbackVolume));
+            _volumeBoost?.BoostCurrentSessions();
             waveOut.Play();
+            _volumeBoost?.BoostCurrentSessions();
         }
         catch
         {
@@ -375,6 +392,10 @@ public partial class FullscreenPlayer : Window
     {
         CancelPendingAudioPass();
         ReleaseAudioResources();
+        _volumeBoostTimer?.Stop();
+        _volumeBoostTimer = null;
+        _volumeBoost?.Dispose();
+        _volumeBoost = null;
         _audioPath = null;
         _audioRemaining = 0;
     }

@@ -18,10 +18,9 @@
         </Border>
 
         <!-- 教室编号:居中、单行不换行。窗口宽 380 - 左右各 24 内边距 = 332px,
-             12px 等宽字体下 36 字符约 260px,放得下 -->
+             12px 字体下 36 字符可在此宽度内显示 -->
         <TextBlock x:Name="ClassIdText"
                    FontSize="12"
-                   FontFamily="Consolas, Menlo, monospace"
                    Foreground="#8E8E93"
                    HorizontalAlignment="Center"
                    TextWrapping="NoWrap"/>

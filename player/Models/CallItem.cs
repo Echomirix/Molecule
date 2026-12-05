@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Globalization;
 
 namespace Molecule.Player.Models;
 
@@ -20,9 +21,23 @@ public class CallItem
     public string Reason { get; set; } = "";
     public string Location { get; set; } = "办公室";
     public string TeacherName { get; set; } = "";
-    public string Status { get; set; } = "queued"; // pending|queued|playing|played|cancelled
+    public string Status { get; set; } = "queued"; // pending|queued|playing|played|cancelled|expired
     public int PlaybackRevision { get; set; }
     public string? CreatedAt { get; set; }
+
+    /// <summary>北京时间自然日结束后，本地禁止再播；旧数据没有有效时间时交由服务端判定。</summary>
+    public bool IsExpired(DateTimeOffset utcNow)
+    {
+        if (Status == "expired") return true;
+        // 无时区的旧格式无法可靠判定自然日，保留给服务端的最终校验。
+        if (string.IsNullOrWhiteSpace(CreatedAt) ||
+            !(CreatedAt.EndsWith('Z') || CreatedAt.EndsWith('z') ||
+              (CreatedAt.Length >= 6 &&
+               (CreatedAt[^6] == '+' || CreatedAt[^6] == '-') &&
+               CreatedAt[^3] == ':'))) return false;
+        return DateTimeOffset.TryParse(CreatedAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out var created) &&
+               created.ToOffset(TimeSpan.FromHours(8)).Date < utcNow.ToOffset(TimeSpan.FromHours(8)).Date;
+    }
 
     /// <summary>是否为通知(而非呼叫学生)</summary>
     public bool IsNotice => Kind == "notice";

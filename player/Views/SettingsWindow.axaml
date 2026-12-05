@@ -2,158 +2,241 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Molecule.Player.Views.SettingsWindow"
         Icon="/Assets/app.png"
-        Width="420" Height="520"
+        Width="620" Height="760" MinWidth="520" MinHeight="540"
         WindowStartupLocation="CenterScreen"
-        CanResize="False"
-        Title="Molecule · 设置">
-    <ScrollViewer>
-        <StackPanel Spacing="16" Margin="24">
-            <TextBlock Text="设置" FontSize="24" FontWeight="Bold" />
+        Title="Molecule · 设置"
+        Background="#F4F6F8">
+    <Window.Styles>
+        <Style Selector="Border.settings-card">
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#DFE5EC" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="20" />
+        </Style>
+        <Style Selector="TextBlock.section-title">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Foreground" Value="#344054" />
+        </Style>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="LineHeight" Value="19" />
+            <Setter Property="Foreground" Value="#667085" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="Grid.setting-row">
+            <Setter Property="MinHeight" Value="44" />
+        </Style>
+        <Style Selector="ToggleSwitch.setting-switch">
+            <Setter Property="OnContent" Value="{x:Null}" />
+            <Setter Property="OffContent" Value="{x:Null}" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Width" Value="52" />
+        </Style>
+        <Style Selector="NumericUpDown">
+            <Setter Property="Width" Value="112" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="FormatString" Value="0" />
+        </Style>
+        <Style Selector="Button.settings-button">
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Padding" Value="14,7" />
+        </Style>
+        <Style Selector="Button.secondary">
+            <Setter Property="Background" Value="#EDF1F5" />
+            <Setter Property="Foreground" Value="#344054" />
+        </Style>
+    </Window.Styles>
 
-            <!-- 服务器地址 -->
-            <StackPanel Spacing="6">
-                <TextBlock Text="服务器地址" FontSize="14" FontWeight="SemiBold" />
-                <TextBox x:Name="ServerUrlBox" Watermark="ws://你的服务器:3000/ws" />
-                <!-- 占位提示与说明随「边缘模式」切换,见 UpdateEdgeModeUi -->
-                <TextBlock x:Name="ServerUrlHintText"
-                           Text="WebSocket 地址,例如 wss://your-domain.com/ws(HTTPS 时用 wss://)"
-                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
+    <Grid RowDefinitions="Auto,*,Auto">
+        <Border Background="White" BorderBrush="#DFE5EC" BorderThickness="0,0,0,1" Padding="24,20">
+            <StackPanel Spacing="5">
+                <TextBlock Text="设置" FontSize="24" FontWeight="Normal" Foreground="#344054" />
+                <TextBlock Text="连接、播放与教室设备" Classes="hint" />
             </StackPanel>
+        </Border>
 
-            <!-- 边缘服务 -->
-            <StackPanel Spacing="6">
-                <CheckBox x:Name="EdgeModeBox" Content="使用边缘服务器(轮询模式)" />
-
-                <!-- 以下三项只对轮询模式有意义,未勾选时整块隐藏(见 UpdateEdgeModeUi) -->
-                <StackPanel x:Name="EdgeOptionsPanel" Spacing="6">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="轮询间隔" FontSize="13" VerticalAlignment="Center" Width="64" />
-                        <NumericUpDown x:Name="PollIntervalBox" Width="140"
-                                       Minimum="2" Maximum="3600" Increment="1" FormatString="0" />
-                        <TextBlock Text="秒" FontSize="13" VerticalAlignment="Center" />
+        <ScrollViewer x:Name="SettingsScrollViewer" Grid.Row="1"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="SettingsSections" Spacing="16" Margin="24,20">
+                <Border Classes="settings-card">
+                    <StackPanel Spacing="14">
+                        <TextBlock Text="服务器连接" Classes="section-title" />
+                        <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="3" Margin="0,0,16,0" VerticalAlignment="Center">
+                                <TextBlock Text="边缘服务 / 轮询模式" />
+                                <TextBlock Text="Cloudflare Workers 等 Serverless 部署时开启。" Classes="hint" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="EdgeModeBox" Grid.Column="1" Classes="setting-switch"
+                                          AutomationProperties.Name="边缘服务与轮询模式" />
+                        </Grid>
+                        <StackPanel Spacing="7">
+                            <TextBlock Text="服务器地址" />
+                            <TextBox x:Name="ServerUrlBox" Watermark="ws://你的服务器:3000/ws" MinHeight="38" />
+                            <TextBlock x:Name="ServerUrlHintText" Classes="hint" />
+                        </StackPanel>
+                        <StackPanel x:Name="EdgeOptionsPanel">
+                            <Border BorderBrush="#EDF1F5" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+                                <StackPanel Spacing="10">
+                                    <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                                        <TextBlock Text="轮询间隔" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                            <NumericUpDown x:Name="PollIntervalBox" Minimum="2" Maximum="3600" Increment="1" />
+                                            <TextBlock Text="秒" Width="28" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                                        <TextBlock Text="仅课间拉取队列" VerticalAlignment="Center" />
+                                        <ToggleSwitch x:Name="PollOnlyBreakingBox" Grid.Column="1" Classes="setting-switch"
+                                                      AutomationProperties.Name="仅课间拉取队列" />
+                                    </Grid>
+                                    <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                                        <TextBlock Text="上课保活间隔" VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                            <NumericUpDown x:Name="IdlePollBox" Minimum="0" Maximum="3600" Increment="30" />
+                                            <TextBlock Text="秒" Width="28" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Text="保活为 0 时，上课期间不定时上报在线状态，网页可能显示教室离线。下课后恢复拉取。" Classes="hint" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
                     </StackPanel>
-                    <CheckBox x:Name="PollOnlyBreakingBox" Content="仅课间轮询(上课时不拉取)" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="保活间隔" FontSize="13" VerticalAlignment="Center" Width="64" />
-                        <NumericUpDown x:Name="IdlePollBox" Width="140"
-                                       Minimum="0" Maximum="3600" Increment="30" FormatString="0" />
-                        <TextBlock Text="秒" FontSize="13" VerticalAlignment="Center" />
+                </Border>
+
+                <Border Classes="settings-card">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="下课播放" Classes="section-title" />
+                        <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="3" Margin="0,0,16,0" VerticalAlignment="Center">
+                                <TextBlock Text="需要确认下课" />
+                                <TextBlock Text="关闭后按 ClassIsland 课表自动播放；课表不可用时继续等待。" Classes="hint" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="RequireDismissBox" Grid.Column="1" Classes="setting-switch"
+                                          AutomationProperties.Name="需要确认下课" />
+                        </Grid>
+                        <Border Height="1" Background="#EDF1F5" />
+                        <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="启用下课缓冲期" VerticalAlignment="Center" />
+                            <ToggleSwitch x:Name="BufferBox" Grid.Column="1" Classes="setting-switch"
+                                          AutomationProperties.Name="启用下课缓冲期" />
+                        </Grid>
+                        <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="缓冲时长" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <NumericUpDown x:Name="BufferSecondsBox" Minimum="0" Maximum="3600" Increment="1"
+                                               IsEnabled="{ReflectionBinding #BufferBox.IsChecked}" />
+                                <TextBlock Text="秒" Width="28" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="课前停止" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <NumericUpDown x:Name="StopBeforeClassBox" Minimum="0" Maximum="120" Increment="1" />
+                                <TextBlock Text="分钟" Width="28" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="距下节课不超过设定时间时，不再开始新播报；放学后继续处理当天队列。" Classes="hint" />
                     </StackPanel>
-                </StackPanel>
+                </Border>
 
-                <TextBlock FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap"
-                           Text="边缘 / Serverless 部署无法维持 WebSocket 长连接,勾选后改用 HTTP 轮询。呼叫到达与撤销生效的延迟最长等于轮询间隔。勾选「仅课间轮询」后上课期间不再拉取数据。保活间隔:0 = 上课期间一个请求都不发(教室在管理后台会显示为离线,下课瞬间自动恢复);大于 0 则按该间隔刷新在线状态。" />
+                <Border Classes="settings-card">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="声音与画面" Classes="section-title" />
+                        <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="3" Margin="0,0,16,0" VerticalAlignment="Center">
+                                <TextBlock Text="播报时自动拉满音量" />
+                                <TextBlock Text="系统和程序音量 100%，语音增益 500%；播完恢复原音量。" Classes="hint" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="MaxVolumeBox" Grid.Column="1" Classes="setting-switch"
+                                          AutomationProperties.Name="播报时自动拉满音量" />
+                        </Grid>
+                        <Grid Classes="setting-row" ColumnDefinitions="*,Auto,Auto">
+                            <TextBlock Text="手动语音增益（%）" VerticalAlignment="Center" />
+                            <NumericUpDown x:Name="SpeechVolumeBox" Grid.Column="1" Minimum="0" Maximum="500" Increment="5" />
+                            <Button x:Name="TestSpeechButton" Grid.Column="2" Classes="settings-button secondary"
+                                    Content="试听" Margin="8,0,0,0" Click="OnTestSpeechClicked" />
+                        </Grid>
+                        <TextBlock Text="试听使用内置样音，不改变系统音量。高增益可能产生失真。" Classes="hint" />
+                        <TextBlock x:Name="SpeechPreviewStatus" IsVisible="False" Classes="hint" />
+                        <Border Height="1" Background="#EDF1F5" />
+                        <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="重复次数" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <NumericUpDown x:Name="RepeatCountBox" Minimum="1" Maximum="10" Increment="1" />
+                                <TextBlock Text="次" Width="28" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="重复间隔" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                                <NumericUpDown x:Name="RepeatIntervalBox" Minimum="0" Maximum="60" Increment="0.5" FormatString="0.0" />
+                                <TextBlock Text="秒" Width="28" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="播放屏幕" VerticalAlignment="Center" />
+                            <ComboBox x:Name="ScreenModeBox" Grid.Column="1" Width="148" MinHeight="36">
+                                <ComboBoxItem Content="主屏" />
+                                <ComboBoxItem Content="扩展屏" />
+                                <ComboBoxItem Content="全部屏幕" />
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="settings-card">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="设备与诊断" Classes="section-title" />
+                        <Grid Classes="setting-row" ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="3" Margin="0,0,16,0" VerticalAlignment="Center">
+                                <TextBlock Text="开机自动启动" />
+                                <TextBlock Text="登录当前 Windows 用户后启动播放器。" Classes="hint" />
+                            </StackPanel>
+                            <ToggleSwitch x:Name="AutoStartBox" Grid.Column="1" Classes="setting-switch"
+                                          AutomationProperties.Name="开机自动启动" />
+                        </Grid>
+                        <Border Height="1" Background="#EDF1F5" />
+                        <TextBlock Text="系统通知" />
+                        <TextBlock x:Name="ToastSettingText" Classes="hint" />
+                        <WrapPanel Orientation="Horizontal">
+                            <Button Classes="settings-button secondary" Content="发送测试通知" Margin="0,0,8,8" Click="OnTestToastClicked" />
+                            <Button Classes="settings-button secondary" Content="运行诊断" Margin="0,0,0,8" Click="OnDiagnosticsClicked" />
+                        </WrapPanel>
+                        <TextBlock Text="通知未启用时，可前往 Windows「设置 → 系统 → 通知」检查。" Classes="hint" />
+                    </StackPanel>
+                </Border>
+
+                <Border Classes="settings-card">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="教室信息" Classes="section-title" />
+                        <TextBlock Text="教室编号" />
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock x:Name="ClassIdText" Text="------" FontSize="12"
+                                       VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#344054" />
+                            <Button Grid.Column="1" Content="复制" Classes="settings-button secondary" Margin="12,0,0,0" Click="OnCopyClicked" />
+                        </Grid>
+                        <Button x:Name="BindCodeButton" Content="显示教室二维码" Classes="settings-button secondary"
+                                HorizontalAlignment="Left" Click="OnShowBindCodeClicked" />
+                        <TextBlock Text="教师扫码后可添加本教室，完整编号也可用于后台登记。" Classes="hint" />
+                        <Border Height="1" Background="#EDF1F5" />
+                        <TextBlock Text="配置文件" />
+                        <TextBlock x:Name="ConfigPathText" Classes="hint" />
+                    </StackPanel>
+                </Border>
             </StackPanel>
+        </ScrollViewer>
 
-            <!-- 播放屏幕 -->
-            <StackPanel Spacing="6">
-                <TextBlock Text="播放屏幕" FontSize="14" FontWeight="SemiBold" />
-                <ComboBox x:Name="ScreenModeBox" HorizontalAlignment="Stretch">
-                    <ComboBoxItem Content="主屏" />
-                    <ComboBoxItem Content="扩展屏" />
-                    <ComboBoxItem Content="全部屏幕" />
-                </ComboBox>
-            </StackPanel>
-
-            <StackPanel Spacing="6">
-                <TextBlock Text="下课播放" FontSize="14" FontWeight="SemiBold" />
-                <CheckBox x:Name="RequireDismissBox" Content="需要点击「确认下课」" />
-                <TextBlock Text="关闭后由 ClassIsland 的课间或放学状态触发。课表不可用时继续排队。"
-                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
-                <CheckBox x:Name="BufferBox" Content="启用下课缓冲期" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="缓冲时长（秒）" FontSize="13" VerticalAlignment="Center" Width="120" />
-                    <NumericUpDown x:Name="BufferSecondsBox" Width="140"
-                                   Minimum="0" Maximum="3600" Increment="1" FormatString="0"
-                                   IsEnabled="{ReflectionBinding #BufferBox.IsChecked}" />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="课前停止（分钟）" FontSize="13" VerticalAlignment="Center" Width="120" />
-                    <NumericUpDown x:Name="StopBeforeClassBox" Width="140"
-                                   Minimum="0" Maximum="120" Increment="1" FormatString="0" />
-                </StackPanel>
-                <TextBlock Text="距下节课的时间小于或等于设定值时，暂停开始新的播报。放学后自动播完队列。"
-                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
-            </StackPanel>
-
-            <!-- 语音重复播放 -->
-            <StackPanel Spacing="6">
-                <TextBlock Text="播报语音" FontSize="14" FontWeight="SemiBold" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="音量（%）" FontSize="13" VerticalAlignment="Center" Width="64" />
-                    <NumericUpDown x:Name="SpeechVolumeBox" Width="140"
-                                   Minimum="0" Maximum="500" Increment="5" FormatString="0" />
-                    <Button x:Name="TestSpeechButton" Content="试听" VerticalAlignment="Center"
-                            Click="OnTestSpeechClicked" />
-                </StackPanel>
-                <TextBlock x:Name="SpeechPreviewStatus" IsVisible="False" FontSize="12"
-                           Foreground="#8E8E93" TextWrapping="Wrap" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="重复次数" FontSize="13" VerticalAlignment="Center" Width="64" />
-                    <NumericUpDown x:Name="RepeatCountBox" Width="140"
-                                   Minimum="1" Maximum="10" Increment="1" FormatString="0" />
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="间隔(秒)" FontSize="13" VerticalAlignment="Center" Width="64" />
-                    <NumericUpDown x:Name="RepeatIntervalBox" Width="140"
-                                   Minimum="0" Maximum="60" Increment="0.5" FormatString="0.0" />
-                </StackPanel>
-                <TextBlock Text="同一条播报的语音重复几遍、两遍之间静默多久。画面停留时间会自动覆盖全部遍数。"
-                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
-            </StackPanel>
-
-            <!-- 开机自启动 -->
-            <StackPanel Spacing="6">
-                <CheckBox x:Name="AutoStartBox" Content="开机自动启动" />
-                <TextBlock Text="登录 Windows 后自动运行(写入当前用户注册表,无需管理员权限)。也可在「任务管理器 → 启动」中查看或禁用。"
-                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
-            </StackPanel>
-
-            <!-- 通知诊断 -->
-            <StackPanel Spacing="6">
-                <TextBlock Text="系统通知" FontSize="14" FontWeight="SemiBold" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Background="#E5E5EA" Content="发送测试通知" CornerRadius="8" FontSize="12" Padding="12,6"
-                            Click="OnTestToastClicked" />
-                    <TextBlock x:Name="ToastSettingText" FontSize="12" Foreground="#8E8E93"
-                               VerticalAlignment="Center" />
-                </StackPanel>
-                <TextBlock FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap"
-                           Text="点按后应弹出 Windows 通知横幅。若状态不是「已启用」,请在「设置 → 系统 → 通知」中允许本应用通知。" />
-            </StackPanel>
-
-            <!-- 教室编号 -->
-            <StackPanel Spacing="6">
-                <TextBlock Text="教室编号" FontSize="14" FontWeight="SemiBold" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock x:Name="ClassIdText" Text="------" FontSize="14" VerticalAlignment="Center"
-                               FontFamily="Consolas, monospace" />
-                    <Button Content="复制" FontSize="12" Background="#E5E5EA" CornerRadius="8" Padding="12,6"
-                            Click="OnCopyClicked" />
-                </StackPanel>
-                <Button x:Name="BindCodeButton" Content="绑定教师(显示二维码)" FontSize="13"
-                        HorizontalAlignment="Stretch" Background="#E5E5EA" CornerRadius="8" Padding="12,8"
-                        Click="OnShowBindCodeClicked" />
-                <TextBlock Text="此编号用于在管理后台登记教室;点上方按钮可让教师扫码自助添加本教室"
-                           FontSize="12" Foreground="#8E8E93" TextWrapping="Wrap" />
-            </StackPanel>
-
-            <!-- 保存 -->
-            <Button Content="运行诊断 / 导出报告" FontSize="13"
-                    Background="#E5E5EA" CornerRadius="10" Padding="12,8"
-                    Click="OnDiagnosticsClicked" />
-
-            <Button x:Name="SaveButton" Content="保存" FontSize="16" FontWeight="SemiBold"
-                    Background="#0A84FF" Foreground="White" CornerRadius="12"
-                    Click="OnSaveClicked" />
-
-            <!-- 配置文件实际位置:优先在程序目录,不可写时回退到 %AppData% -->
-            <StackPanel Spacing="2">
-                <TextBlock Text="配置文件" FontSize="12" Foreground="#8E8E93" />
-                <TextBlock x:Name="ConfigPathText" FontSize="11" Foreground="#8E8E93" TextWrapping="Wrap" />
-            </StackPanel>
-
-            <TextBlock x:Name="HintText" FontSize="13" Foreground="#34C759" TextWrapping="Wrap" />
-        </StackPanel>
-    </ScrollViewer>
+        <Border Grid.Row="2" Background="White" BorderBrush="#DFE5EC" BorderThickness="0,1,0,0" Padding="24,14">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock x:Name="HintText" FontSize="12" TextWrapping="Wrap" Foreground="#34C759"
+                           Margin="0,0,16,0" VerticalAlignment="Center" />
+                <Button x:Name="SaveButton" Grid.Column="1" Classes="settings-button" Content="保存设置" Width="112"
+                        Background="#0A84FF" Foreground="White" FontWeight="Normal" Click="OnSaveClicked" />
+            </Grid>
+        </Border>
+    </Grid>
 </Window>

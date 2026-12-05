@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Media;
 using System.Net.WebSockets;
 using System.Security;
-using System.Security.Cryptography;
 using System.Speech.Synthesis;
 using System.Text;
 
@@ -13,9 +12,9 @@ namespace Molecule.Player.Services;
 ///     返回合成的音频文件路径;全部失败返回 null(仅画面 + 提示音)。
 ///
 ///     edge-tts 走 Edge 浏览器"大声朗读"的公开端点,协议对齐 rany2/edge-tts:
-///     - 握手除 TrustedClientToken 外必须带 Sec-MS-GEC(时间戳 + token 的 SHA256 签名);
-///       且 Sec-MS-GEC-Version 要与 User-Agent 里的 Edge 主版本一致、版本号足够新,
-///       否则服务端一律返回 403(实测 130 被拒、140 起可用)
+///     - 握手除 TrustedClientToken 外必须带第二版 Sec-MS-GEC 签名;
+///       Sec-MS-GEC-Version 必须与第二版签名及 User-Agent 中的 Edge 版本对应;
+///       旧版签名在 2026-12 的服务端握手返回 403。
 ///     - 先发独立的 speech.config 帧声明输出格式,再发 ssml 帧(不能合并成一条)
 ///     - 音频在二进制帧内,布局为 [2 字节大端头长][头部][\r\n][MP3 数据]
 ///     降级原因写入 %TEMP%/ClassCallDisplay/tts.log,便于现场排查(WinExe 无控制台)。
@@ -102,19 +101,20 @@ public class TtsService
     {
         // 缓存键带上语音与版本:换音色 / 升级版本后自动失效
         var cachePath = Path.Combine(CacheDir,
-            $"edge_{StableHash($"{EdgeVoice}|{EdgeMajorVersion}|{text}")}.mp3");
+            $"edge_{StableHash($"{EdgeVoice}|2-{EdgeFullVersion}|{text}")}.mp3");
         if (File.Exists(cachePath) && new FileInfo(cachePath).Length > 0) return cachePath;
 
         var url = $"{EdgeEndpoint}?TrustedClientToken={EdgeToken}"
                   + $"&ConnectionId={Guid.NewGuid():N}"
-                  + $"&Sec-MS-GEC={GenerateSecMsGec()}"
-                  + $"&Sec-MS-GEC-Version=1-{EdgeFullVersion}";
+                  + $"&Sec-MS-GEC={EdgeGec.Generate(DateTimeOffset.UtcNow)}"
+                  + $"&Sec-MS-GEC-Version=2-{EdgeFullVersion}";
 
         using var ws = new ClientWebSocket();
         ws.Options.SetRequestHeader("Origin", EdgeOrigin);
         ws.Options.SetRequestHeader("User-Agent", EdgeUserAgent);
         ws.Options.SetRequestHeader("Pragma", "no-cache");
         ws.Options.SetRequestHeader("Cache-Control", "no-cache");
+        ws.Options.SetRequestHeader("Cookie", $"muid={Guid.NewGuid():N};");
 
         await ws.ConnectAsync(new Uri(url), cancellationToken);
 
@@ -180,23 +180,6 @@ public class TtsService
             File.Delete(temporaryPath);
         }
         return cachePath;
-    }
-
-    /// <summary>
-    /// 生成 Sec-MS-GEC:把当前时间换算为 Windows FILETIME ticks(100ns)并对齐到 5 分钟窗口,
-    /// 与客户端 token 拼接后取 SHA256 的大写十六进制。对齐 rany2/edge-tts 的 drm.py。
-    /// </summary>
-    private static string GenerateSecMsGec()
-    {
-        const long winEpochOffsetSeconds = 11_644_473_600L; // 1601-01-01 → 1970-01-01 的秒数
-        const long ticksPerSecond = 10_000_000L;
-        const long windowTicks = 300L * ticksPerSecond;     // 5 分钟
-
-        var ticks = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() + winEpochOffsetSeconds) * ticksPerSecond;
-        ticks -= ticks % windowTicks;
-
-        var hash = SHA256.HashData(Encoding.ASCII.GetBytes($"{ticks}{EdgeToken}"));
-        return Convert.ToHexString(hash); // 大写,与服务端约定一致
     }
 
     /// <summary>speech.config:必须先单独发送,声明音频输出格式与元数据开关</summary>

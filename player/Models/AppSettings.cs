@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Molecule.Player.Models;
 
-/// <summary>教室播报端本地配置(存 %AppData%/ClassCallDisplay/settings.json)</summary>
+/// <summary>教室播报端本地配置，优先保存在程序目录，不可写时回退到 AppData。</summary>
 public class AppSettings
 {
     public const int MaxSpeechVolume = 500;
@@ -27,6 +27,12 @@ public class AppSettings
     public int StopBeforeClassMinutes { get; set; } = 3;
     public int SpeechVolume { get; set; } = 100;
 
+    /// <summary>正式播报期间临时拉满系统与应用音量，并使用最大语音增益。</summary>
+    public bool MaximizeVolumeDuringPlayback { get; set; } = true;
+
+    [JsonIgnore]
+    public int PlaybackVolume => MaximizeVolumeDuringPlayback ? MaxSpeechVolume : SpeechVolumeSafe;
+
     [JsonIgnore]
     public int BufferSecondsSafe => Math.Clamp(BufferSeconds, 0, 3600);
 
@@ -36,7 +42,7 @@ public class AppSettings
     [JsonIgnore]
     public int SpeechVolumeSafe => Math.Clamp(SpeechVolume, 0, MaxSpeechVolume);
 
-    /// <summary>磁吸挂件垂直位置(屏幕设备像素;-1 表示未自定义,自动垂直居中)</summary>
+    /// <summary>折叠挂件顶部的屏幕设备像素 Y；-1 表示未自定义，自动垂直居中。</summary>
     public int PanelY { get; set; } = -1;
 
     /// <summary>同一条播报的语音重复播放次数(1 = 只播一遍)</summary>

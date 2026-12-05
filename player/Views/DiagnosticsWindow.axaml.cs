@@ -85,17 +85,18 @@ public partial class DiagnosticsWindow : Window
 
     private async void OnAudioClicked(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
-        if (App.Settings.SpeechVolumeSafe == 0)
+        var volume = App.Settings.PlaybackVolume;
+        if (volume == 0)
         {
             _audioResult = "配置音量为 0%，静音";
             AudioResultText.Text = $"音频检查：{_audioResult}";
             return;
         }
         AudioButton.IsEnabled = false;
-        AudioResultText.Text = $"正在按已保存的 {App.Settings.SpeechVolumeSafe}% 音量播放样音…";
+        AudioResultText.Text = $"正在按已保存的 {volume}% 增益播放样音（不改变系统音量）…";
         try
         {
-            await DiagnosticAudio.PlayPreviewAsync(App.Settings.SpeechVolumeSafe, _lifetime.Token);
+            await DiagnosticAudio.PlayPreviewAsync(volume, _lifetime.Token);
             _audioResult = "播放完成";
             AudioResultText.Text = $"音频检查：{_audioResult}";
         }

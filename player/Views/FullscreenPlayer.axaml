@@ -34,7 +34,7 @@
     </Window.Resources>
 
     <Grid>
-        <!-- 涟漪圆（Canvas 定位，圆心对准屏幕中心） -->
+        <!-- 涟漪圆由 Canvas 定位在屏幕上边缘中点 -->
         <Canvas x:Name="RippleCanvas" IsHitTestVisible="False">
             <!-- 缩放/透明度全部由代码逐帧驱动(见 AnimateRippleAsync)。
            此处不能挂 Transitions:代码每 16ms 赋一次值,若同时存在过渡,
@@ -59,14 +59,19 @@
             <Viewbox x:Name="CallPanel" Stretch="Uniform">
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="24">
                     <!-- 提示图标 -->
-                    <Border Width="72" Height="72" CornerRadius="36"
+                    <Border x:Name="CallIconBadge" Width="72" Height="72" CornerRadius="36"
                             Background="{StaticResource IconBackgroundBrush}"
                             HorizontalAlignment="Center">
-                        <Path
-                            Data="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.9,2 2,2z M18,16v-5c0,-3.07 -1.63,-5.64 -4.5,-6.32v-0.68c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68c-2.87,0.68 -4.5,3.24 -4.5,6.32v5l-2,2v1h16v-1l-2,-2z"
-                            Fill="{StaticResource WhiteBrush}"
-                            Width="32" Height="32" Stretch="Uniform"
-                            HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <!-- 固定图标画布，避免 Path 紧包围盒缩放造成可见轮廓偏移。 -->
+                        <Viewbox Width="40" Height="40" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Canvas Width="24" Height="24">
+                                <Path x:Name="CallBellIcon"
+                                      Data="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.9,2 2,2z M18,16v-5c0,-3.07 -1.63,-5.64 -4.5,-6.32v-0.68c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68c-2.87,0.68 -4.5,3.24 -4.5,6.32v5l-2,2v1h16v-1l-2,-2z"
+                                      Fill="{StaticResource WhiteBrush}">
+                                    <Path.RenderTransform><TranslateTransform Y="-0.25" /></Path.RenderTransform>
+                                </Path>
+                            </Canvas>
+                        </Viewbox>
                     </Border>
 
                     <!-- 学生姓名 -->

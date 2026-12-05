@@ -24,6 +24,7 @@ public partial class SettingsWindow : Window
 
     private void OnLoaded(object? sender, EventArgs e)
     {
+        FitToScreen();
         ServerUrlBox.Text = App.Settings.ServerUrl;
         EdgeModeBox.IsChecked = App.Settings.EdgeMode;
         PollIntervalBox.Value = App.Settings.PollIntervalSafe;
@@ -40,12 +41,27 @@ public partial class SettingsWindow : Window
         BufferSecondsBox.Value = App.Settings.BufferSecondsSafe;
         StopBeforeClassBox.Value = App.Settings.StopBeforeClassMinutesSafe;
         SpeechVolumeBox.Value = App.Settings.SpeechVolumeSafe;
+        MaxVolumeBox.IsChecked = App.Settings.MaximizeVolumeDuringPlayback;
+        SpeechVolumeBox.IsEnabled = MaxVolumeBox.IsChecked != true;
+        MaxVolumeBox.IsCheckedChanged += (_, _) => SpeechVolumeBox.IsEnabled = MaxVolumeBox.IsChecked != true;
         RepeatCountBox.Value = App.Settings.RepeatCountSafe;
         RepeatIntervalBox.Value = (decimal)App.Settings.RepeatIntervalSafe;
         AutoStartBox.IsChecked = AutoStart.IsEnabled();   // 以注册表为准
         ToastSettingText.Text = NativeToast.DescribeSetting();
         ClassIdText.Text = App.Settings.Classid;
         HintText.Text = "";
+    }
+
+    private void FitToScreen()
+    {
+        var screen = Screens.Primary;
+        if (screen == null) return;
+        var availableWidth = Math.Max(1, screen.WorkingArea.Width / screen.Scaling - 32);
+        var availableHeight = Math.Max(1, screen.WorkingArea.Height / screen.Scaling - 32);
+        MinWidth = Math.Min(520, availableWidth);
+        MinHeight = Math.Min(540, availableHeight);
+        Width = Math.Min(620, availableWidth);
+        Height = Math.Min(760, availableHeight);
     }
 
     /// <summary>发送一条测试通知:用于现场确认系统是否放行本应用的通知横幅</summary>
@@ -63,7 +79,7 @@ public partial class SettingsWindow : Window
     {
         if (_speechPreviewCts != null) return;
 
-        var volume = ReadSpeechVolume();
+        var volume = MaxVolumeBox.IsChecked == true ? AppSettings.MaxSpeechVolume : ReadSpeechVolume();
         SpeechPreviewStatus.IsVisible = true;
         if (volume == 0)
         {
@@ -165,7 +181,7 @@ public partial class SettingsWindow : Window
     {
         for (var v = source; v != null; v = v.GetVisualParent())
         {
-            if (v is TextBox or NumericUpDown or ComboBox or CheckBox or Button) return true;
+            if (v is TextBox or NumericUpDown or ComboBox or ToggleSwitch or Button) return true;
             if (v is Window) break;
         }
 
@@ -241,6 +257,7 @@ public partial class SettingsWindow : Window
         App.Settings.BufferSeconds = (int)Math.Clamp(bufferSeconds ?? 30m, 0m, 3600m);
         App.Settings.StopBeforeClassMinutes = (int)Math.Clamp(stopBeforeClass ?? 3m, 0m, 120m);
         App.Settings.SpeechVolume = speechVolume;
+        App.Settings.MaximizeVolumeDuringPlayback = MaxVolumeBox.IsChecked == true;
         App.Settings.AudioRepeatCount = (int)(repeatCount ?? 1m);
         App.Settings.AudioRepeatIntervalSec = (double)(repeatInterval ?? 2m);
         App.Settings.SetupCompleted = true; // 标记已完成首次配置,后续启动不再自动弹出

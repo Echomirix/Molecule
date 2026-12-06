@@ -142,6 +142,8 @@ Worker 使用 D1 保存数据、ASSETS 托管网页、Cron 执行后台清理。
 
 GitHub 的 `build` 工作流在主分支推送时构建产物。`deploy-worker` 工作流由手动触发或 `v*` 标签触发，普通主分支推送只触发构建。
 
+通过 GitHub 部署时，在仓库 Settings → Secrets and variables → Actions 中配置 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_D1_DATABASE_ID`、`ADMIN_INIT_USER`、`ADMIN_INIT_PASS` 和 `ADMIN_TOKEN_SECRET`。工作流在 CI 检出目录中临时写入 D1 数据库 ID 和初始管理员用户名，仓库内保留占位配置。缺失或无效的 D1 ID、用户名会在构建与迁移前被拦截。已有部署应沿用原数据库 ID；初始账号配置不会修改已经存在的管理员账号。
+
 ## Docker
 
 复制根目录的 `.env.example` 为 `.env`，配置数据库密码和初始管理员信息。数据库连接中的密码应与 `POSTGRES_PASSWORD` 对应。

@@ -8,7 +8,9 @@ name: deploy-worker
 # 部署前需要在仓库 Settings → Secrets and variables → Actions 配置:
 #   CLOUDFLARE_API_TOKEN   Workers Scripts:Edit + D1:Edit 权限
 #   CLOUDFLARE_ACCOUNT_ID  Cloudflare 控制台右侧的 Account ID
-# 并且已经把 server/wrangler.toml 里的 database_id 换成真实值(它不是密钥,可以提交)。
+#   CLOUDFLARE_D1_DATABASE_ID  现有 D1 数据库 ID，仅在 CI 临时注入配置
+#   ADMIN_INIT_USER           初始管理员用户名，仅在 CI 临时注入配置
+#   ADMIN_TOKEN_SECRET / ADMIN_INIT_PASS  运行时密钥
 on:
   workflow_dispatch:
   push:
@@ -42,6 +44,35 @@ jobs:
           cache-dependency-path: |
             teacher/package-lock.json
             server/package-lock.json
+
+      - name: 注入私密部署配置
+        working-directory: server
+        env:
+          D1_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+          ADMIN_USER: ${{ secrets.ADMIN_INIT_USER }}
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+
+          const id = process.env.D1_ID?.trim();
+          const user = process.env.ADMIN_USER?.trim();
+          if (!id || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+              || id === '00000000-0000-0000-0000-000000000000') {
+            throw new Error('缺少有效的 CLOUDFLARE_D1_DATABASE_ID Secret');
+          }
+          if (!user || /[\r\n\x00-\x1f\x7f]/.test(user)) {
+            throw new Error('缺少有效的 ADMIN_INIT_USER Secret');
+          }
+          let config = fs.readFileSync('wrangler.toml', 'utf8');
+          const databaseLine = /^database_id\s*=.*$/gm;
+          const adminLine = /^ADMIN_INIT_USER\s*=.*$/gm;
+          if ([...config.matchAll(databaseLine)].length !== 1 || [...config.matchAll(adminLine)].length !== 1) {
+            throw new Error('部署配置结构不符合预期，未写入私密值');
+          }
+          config = config.replace(databaseLine, () => `database_id = ${JSON.stringify(id)}`);
+          config = config.replace(adminLine, () => `ADMIN_INIT_USER = ${JSON.stringify(user)}`);
+          fs.writeFileSync('wrangler.toml', config);
+          NODE
 
       # Worker 通过 ASSETS 绑定直接托管前端,所以必须先构建 teacher(产物落在 server/public)
       - name: 构建 teacher

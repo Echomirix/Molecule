@@ -48,6 +48,8 @@ Thumbs.db
 *.jpg
 *.jpeg
 !player/Assets/*.png
+# README 中的公开界面截图
+!docs/screenshots/*.png
 # teacher/public 下的图标与引导图是前端源码的一部分(已入库),
 # 若不加这两行,以后新增的图片会被静默忽略,表现为"本地有、CI 构建后 404"
 !teacher/public/*.png

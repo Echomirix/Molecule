@@ -1,5 +1,11 @@
 # Molecule 教室呼叫系统
 
+[![构建](https://github.com/Echomirix/Molecule/actions/workflows/build.yml/badge.svg)](https://github.com/Echomirix/Molecule/actions/workflows/build.yml)
+![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4)
+![.NET](https://img.shields.io/badge/.NET-8-512BD4?logo=dotnet&logoColor=white)
+![Vue](https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs&logoColor=white)
+![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)
+
 教师通过网页发起学生呼叫或通知，教室电脑根据课表与播放设置显示画面并播报语音。
 
 | 模块 | 用途 | 代码位置 |
@@ -10,6 +16,29 @@
 | `server` | 认证、业务接口、数据存储与消息投递 | `server/` |
 
 `teacher` 与 `admin` 共用 Vue 3/Vite 工程，访问入口分别是 `/` 和 `/admin`。`player` 使用 .NET 8/Avalonia。服务端使用 Hono，支持 Node.js/PostgreSQL 和 Cloudflare Workers/D1 两种部署。
+
+## 界面预览
+
+以下为 Windows 播报端的实际运行界面，使用演示数据。截图采用纯色背景隔离桌面，地址与教室编号均为示例。
+
+<table>
+  <tr>
+    <th width="40%">桌面挂件</th>
+    <th width="60%">播放设置</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/screenshots/player-widget.png" alt="播报端展开挂件，显示待播队列和确认下课按钮" width="360"></td>
+    <td valign="top"><img src="docs/screenshots/player-settings.png" alt="播报端设置页，包含服务器连接、下课确认与课前停止设置" width="540"></td>
+  </tr>
+</table>
+
+**学生呼叫**
+
+![全屏呼叫界面：千早爱音同学，RiNG，事由为乐队练习，长崎爽世呼叫](docs/screenshots/player-call.png)
+
+**文字通知**
+
+![全屏通知界面：为什么要演奏春日影！？ Soyo 通知](docs/screenshots/player-notice.png)
 
 ## 使用流程
 

@@ -3,6 +3,17 @@ import assert from 'node:assert/strict';
 import {parseBearer, signAdminToken, verifyAdminToken} from './middleware.js';
 
 // admin token 的签名/校验改成了 Web Crypto,因此这两个函数现在都是异步的
+test('管理员登录保持 24 小时，超过有效期后拒绝访问', async (t) => {
+    const issuedAt = 1_800_000_000_000;
+    const clock = t.mock.method(Date, 'now', () => issuedAt);
+    const token = await signAdminToken('admin-day');
+    const day = 24 * 60 * 60_000;
+    clock.mock.mockImplementation(() => issuedAt + day - 1);
+    assert.ok(await verifyAdminToken(token), '24 小时内令牌应仍然有效');
+    clock.mock.mockImplementation(() => issuedAt + day + 1);
+    assert.equal(await verifyAdminToken(token), null, '24 小时后令牌应过期');
+});
+
 test('admin token 签名后可校验', async () => {
     const token = await signAdminToken('abc-123');
     const payload = await verifyAdminToken(token);

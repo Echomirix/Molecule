@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import {computed, onMounted, ref} from 'vue';
-import {getToken} from '../lib/api';
+import {clearToken, getToken} from '../lib/api';
 import {toast} from '../lib/toast';
 import ToastHost from '../components/ToastHost.vue';
 import AdminLogin from './AdminLogin.vue';
@@ -26,7 +26,7 @@ function onLogin() {
 
 function onLogout() {
   authed.value = false;
-  sessionStorage.removeItem('admin_token');
+  clearToken('admin');
   toast('已退出登录', 'info');
 }
 

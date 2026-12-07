@@ -17,6 +17,8 @@
 
 `teacher` 与 `admin` 共用 Vue 3/Vite 工程，访问入口分别是 `/` 和 `/admin`。`player` 使用 .NET 8/Avalonia。服务端使用 Hono，支持 Node.js/PostgreSQL 和 Cloudflare Workers/D1 两种部署。
 
+管理后台每次登录有效期为 24 小时，关闭标签页或重启浏览器后仍可继续使用。主动退出会清除本机登录凭据。
+
 ## 界面预览
 
 以下为 Windows 播报端的实际运行界面，使用演示数据。截图采用纯色背景隔离桌面，地址与教室编号均为示例。

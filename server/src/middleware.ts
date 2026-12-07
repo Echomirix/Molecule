@@ -88,7 +88,7 @@ export async function requireClassroomAccess(c: Context<AppEnv>, classid: string
 const ADMIN_SECRET =
     (globalThis as { process?: { env?: Record<string, string | undefined> } })
         .process?.env?.ADMIN_TOKEN_SECRET || 'molecule-dev-secret';
-const ADMIN_TTL_MS = 12 * 60 * 60_000; // 12 小时
+const ADMIN_TTL_MS = 24 * 60 * 60_000; // 24 小时
 
 export interface AdminTokenPayload {
     adminId: string;

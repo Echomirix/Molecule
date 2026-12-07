@@ -11,6 +11,26 @@ export class ApiError extends Error {
 
 export type TokenKind = 'teacher' | 'admin';
 
+function clearAdminToken(): void {
+    localStorage.removeItem('admin_token');
+    sessionStorage.removeItem('admin_token');
+}
+
+function getAdminToken(): string | null {
+    const token = localStorage.getItem('admin_token') ?? sessionStorage.getItem('admin_token');
+    if (!token) return null;
+    const parts = token.split('.');
+    const exp = Number(parts[1]);
+    // 服务端仍负责验证签名；此处只清理过期凭据并兼容旧版标签页会话。
+    if (parts.length !== 3 || !Number.isFinite(exp) || exp <= Date.now()) {
+        clearAdminToken();
+        return null;
+    }
+    localStorage.setItem('admin_token', token);
+    sessionStorage.removeItem('admin_token');
+    return token;
+}
+
 const tokenStore = {
     teacher: {
         get: () => localStorage.getItem('teacher_token'),
@@ -18,9 +38,12 @@ const tokenStore = {
         clear: () => localStorage.removeItem('teacher_token')
     },
     admin: {
-        get: () => sessionStorage.getItem('admin_token'),
-        set: (v: string) => sessionStorage.setItem('admin_token', v),
-        clear: () => sessionStorage.removeItem('admin_token')
+        get: getAdminToken,
+        set: (v: string) => {
+            localStorage.setItem('admin_token', v);
+            sessionStorage.removeItem('admin_token');
+        },
+        clear: clearAdminToken
     },
 };
 

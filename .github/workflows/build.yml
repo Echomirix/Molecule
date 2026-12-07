@@ -42,6 +42,7 @@ jobs:
         working-directory: teacher
         run: |
           npm ci
+          npm test
           npm run build
 
       # npm test = npm run build(tsc)+ crypto/middleware/utils/broadcast 单元测试(不依赖数据库)

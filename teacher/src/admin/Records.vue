@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import {onMounted, ref} from 'vue';
-import {api} from '../lib/api';
+import {api, getToken} from '../lib/api';
 
 interface Call {
   id: string;
@@ -47,7 +47,7 @@ async function exportCsv() {
   const params = new URLSearchParams();
   if (filterClassroom.value) params.set('classid', filterClassroom.value);
   if (filterTeacher.value) params.set('teacher_id', filterTeacher.value);
-  const token = sessionStorage.getItem('admin_token');
+  const token = getToken('admin');
   const res = await fetch(`/api/admin/calls/export?${params}`, {
     headers: {Authorization: `Bearer ${token}`},
   });

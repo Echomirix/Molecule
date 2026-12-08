@@ -25,6 +25,7 @@
         <!-- 窗口图标与托盘图标(Avalonia 资源:avares://ClassCallDisplay/Assets/app.png) -->
         <AvaloniaResource Include="Assets/app.png" />
         <AvaloniaResource Include="Assets/app.ico" />
+        <AvaloniaResource Include="Assets/settings-soyo.png" />
         <AvaloniaResource Include="Assets/speech-preview.wav" />
         <AvaloniaResource Include="Assets/Fonts/*.otf" />
     </ItemGroup>

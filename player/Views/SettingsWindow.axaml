@@ -227,6 +227,14 @@
                         <TextBlock x:Name="ConfigPathText" Classes="hint" />
                     </StackPanel>
                 </Border>
+                <StackPanel x:Name="SettingsAbout" Orientation="Horizontal" Spacing="12"
+                            HorizontalAlignment="Center" Margin="0,4,0,0" IsHitTestVisible="False">
+                    <Image Source="/Assets/settings-soyo.png" Width="40" Height="40" Stretch="Uniform" />
+                    <StackPanel VerticalAlignment="Center" Spacing="2">
+                        <TextBlock Text="Molecule" FontSize="12" Foreground="#98A2B3" />
+                        <TextBlock Text="教室呼叫系统" FontSize="10" Foreground="#98A2B3" />
+                    </StackPanel>
+                </StackPanel>
             </StackPanel>
         </ScrollViewer>
 

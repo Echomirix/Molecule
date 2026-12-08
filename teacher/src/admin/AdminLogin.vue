@@ -59,7 +59,7 @@ async function doChangePassword() {
 <template>
   <div class="login-card card">
     <div class="logo">
-      <i class="fa-solid fa-bullhorn"/>
+      <img src="/bind.png" alt=""/>
     </div>
     <h1 class="login-title">管理后台</h1>
     <p class="caption" style="text-align: center; margin-bottom: 24px">教室呼叫系统 · 管理控制台</p>
@@ -104,13 +104,17 @@ async function doChangePassword() {
   width: 72px;
   height: 72px;
   border-radius: 20px;
-  background: var(--blue);
-  color: #fff;
-  font-size: 32px;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
   margin: 0 auto 20px;
+}
+
+.logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .login-title {

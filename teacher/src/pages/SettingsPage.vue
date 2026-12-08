@@ -391,6 +391,14 @@ function logout() {
       </button>
     </div>
 
+    <div class="about-row">
+      <img src="/settings-anon.png" alt="" aria-hidden="true"/>
+      <div>
+        <div class="about-name">Molecule</div>
+        <div class="about-caption">教室呼叫系统</div>
+      </div>
+    </div>
+
     <!-- 批量导入弹窗 -->
     <Modal v-model="showImport" title="批量导入名单">
       <p class="caption" style="margin-bottom: 12px">每行一个姓名,自动去重</p>
@@ -524,6 +532,28 @@ function logout() {
   color: var(--text-secondary);
 }
 
+.about-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 24px;
+  color: var(--text-tertiary);
+}
+
+.about-row img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+
+.about-name {
+  font-size: 14px;
+}
+
+.about-caption {
+  font-size: 12px;
+}
 .poll-input {
   width: 76px;
   text-align: center;

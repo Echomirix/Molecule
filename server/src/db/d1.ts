@@ -6,7 +6,7 @@ import type {DbDriver, QueryResult} from '../db.js';
  * 这里自己声明而不引入 @cloudflare/workers-types:那会把整套 Workers 全局类型
  * 塞进 Node 构建,而这个项目要同时跑在两种运行时上。实际用到的只有这三个成员。
  */
-interface D1PreparedStatement
+export interface D1PreparedStatement
 {
     bind(...values: any[]): D1PreparedStatement;
 
@@ -16,6 +16,7 @@ interface D1PreparedStatement
 export interface D1Database
 {
     prepare(sql: string): D1PreparedStatement;
+    batch?<T = any>(statements: D1PreparedStatement[]): Promise<Array<{results?: T[]; meta?: {changes?: number}}>>;
 }
 
 /**
@@ -36,6 +37,11 @@ export class D1Driver implements DbDriver
     {
     }
 
+    nowSql(): string
+    {
+        return "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
+    }
+
     async query<T = any>(sql: string, params: unknown[] = []): Promise<QueryResult<T>>
     {
         const stmt = params.length > 0
@@ -49,6 +55,20 @@ export class D1Driver implements DbDriver
             // UPDATE/DELETE 看 meta.changes;SELECT 没有 changes 时退回行数
             rowCount: res.meta?.changes ?? rows.length,
         };
+    }
+
+    async batch<T = any>(statements: Array<{sql: string; params?: unknown[]}>): Promise<Array<QueryResult<T>>>
+    {
+        if (!this.db.batch) throw new Error('D1 数据库不支持原子 batch');
+        const prepared = statements.map(({sql, params = []}) => {
+            const statement = this.db.prepare(params.length > 0 ? toSqlitePlaceholders(sql) : sql);
+            return params.length > 0 ? statement.bind(...params.map(toD1Value)) : statement;
+        });
+        const results = await this.db.batch<T>(prepared);
+        return results.map((result) => {
+            const rows = (result.results ?? []) as T[];
+            return {rows, rowCount: result.meta?.changes ?? rows.length};
+        });
     }
 }
 

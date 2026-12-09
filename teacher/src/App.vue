@@ -13,23 +13,30 @@ type Tab = 'call' | 'queue' | 'history' | 'settings';
 
 const bound = ref(false);
 const restoring = ref(true);
+const restoreError = ref('');
 const tab = ref<Tab>('call');
 
-onMounted(async () => {
+async function restoreIdentity() {
+  restoring.value = true;
+  restoreError.value = '';
   // 本地有 token 时先向服务器恢复教师身份与授权教室;
   // 否则刷新/重开后 store.teacher 为空,教室信息与 classid 都取不到。
   if (isBound.value) {
     try {
-      const me = await api<TeacherInfo>('/api/auth/me', {kind: 'teacher'});
+      const me = await api<TeacherInfo>('/api/auth/me', {kind: 'teacher', onUnauthorized: clearAuth});
       setTeacher(me);
       bound.value = true;
     } catch {
-      // token 失效(被吊销/账号停用):清理并回到绑定页
-      clearAuth();
       bound.value = false;
+      // 只有服务端明确返回 401 才会清理身份；断网或服务器故障保留长期令牌。
+      if (isBound.value) restoreError.value = '暂时无法连接服务器，已保留教师登录状态，请稍后重试。';
     }
   }
   restoring.value = false;
+}
+
+onMounted(() => {
+  void restoreIdentity();
   // 注册 service worker
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {
@@ -53,6 +60,11 @@ const tabs: { key: Tab; label: string; icon: string }[] = [
 <template>
   <div v-if="restoring" class="boot">
     <i class="fa-solid fa-circle-notch fa-spin"/>
+  </div>
+
+  <div v-else-if="restoreError" class="restore-error">
+    <p>{{ restoreError }}</p>
+    <button class="btn btn-primary" @click="restoreIdentity">重试</button>
   </div>
 
   <div v-else-if="!bound" class="bind-wrap">
@@ -85,6 +97,18 @@ const tabs: { key: Tab; label: string; icon: string }[] = [
 </template>
 
 <style scoped>
+.restore-error {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
 .boot {
   min-height: 100vh;
   display: flex;

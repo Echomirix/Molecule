@@ -9,6 +9,7 @@ import {onBeforeUnmount, onMounted, ref} from 'vue';
  * 组件被销毁、启动失败)都必须走到 stop(),否则设备指示灯会一直亮着。
  */
 const emit = defineEmits<{ detected: [text: string]; close: [] }>();
+withDefaults(defineProps<{tip?: string}>(), {tip: '将教室端设置页的二维码放入框内'});
 
 const videoEl = ref<HTMLVideoElement | null>(null);
 const canvasEl = ref<HTMLCanvasElement | null>(null);
@@ -26,29 +27,53 @@ function stop(): void {
     raf = 0;
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
+    if (videoEl.value) videoEl.value.srcObject = null;
+}
+
+function close(): void {
+    stop();
+    emit('close');
 }
 
 async function start(): Promise<void> {
     try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+            starting.value = false;
+            error.value = '扫码需要 HTTPS 或 localhost，请使用安全地址打开页面，或改用输入绑定码。';
+            stop();
+            return;
+        }
         // facingMode 用 ideal 而非 exact:只有前置摄像头的设备(笔记本)也能退而求其次,
         // 用 exact 会直接抛错,连扫都扫不了。
         stream = await navigator.mediaDevices.getUserMedia({
             video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}, height: {ideal: 720}},
             audio: false,
         });
+        if (stopped) {
+            stream.getTracks().forEach((t) => t.stop());
+            stream = null;
+            return;
+        }
         const el = videoEl.value;
-        if (!el) return;
+        if (!el) {
+            stop();
+            return;
+        }
         el.srcObject = stream;
         await el.play();
+        if (stopped) return;
         starting.value = false;
         raf = requestAnimationFrame(tick);
     } catch (e: any) {
+        stop();
         starting.value = false;
         const name = e?.name;
         error.value = name === 'NotAllowedError'
             ? '摄像头权限被拒绝。请在浏览器设置里允许本站使用摄像头后重试。'
             : name === 'NotFoundError' || name === 'OverconstrainedError'
                 ? '没有找到可用的摄像头。'
+            : e?.name === 'NotReadableError' || e?.name === 'AbortError'
+                ? '摄像头暂时无法使用，请关闭其他正在使用摄像头的应用后重试。'
                 : `无法启动摄像头:${e?.message ?? e}`;
     }
 }
@@ -104,12 +129,12 @@ onBeforeUnmount(stop);
                 <span class="corner tl"/><span class="corner tr"/>
                 <span class="corner bl"/><span class="corner br"/>
             </div>
-            <p class="tip">将教室端设置页的二维码放入框内</p>
+            <p class="tip">{{ tip }}</p>
             <p v-if="error" class="error">{{ error }}</p>
             <p v-else-if="starting" class="tip dim">正在启动摄像头…</p>
         </div>
 
-        <button class="close" aria-label="关闭" @click="emit('close')">×</button>
+        <button class="close" aria-label="关闭" @click="close">×</button>
     </div>
 </template>
 

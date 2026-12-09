@@ -71,3 +71,42 @@ test('过期或格式错误的管理员令牌不再使用，教师令牌保持�
   clearToken('teacher');
   assert.equal(getToken('teacher'), null);
 });
+
+test('教师令牌跨年及重开标签页仍保留，身份恢复请求继续携带原令牌', async (t) => {
+  const {now, clock} = setup(t);
+  setToken('teacher', 'permanent-teacher-token');
+  globalThis.sessionStorage = storage();
+  clock.mock.mockImplementation(() => now + 20 * 365 * 86_400_000);
+  t.mock.method(globalThis, 'fetch', async (_path, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer permanent-teacher-token');
+    return new Response('{}');
+  });
+  await api('/api/auth/me', {kind:'teacher'});
+  assert.equal(getToken('teacher'), 'permanent-teacher-token');
+});
+
+test('身份恢复遇到断网、服务器错误或 403 时保留教师令牌，明确 401 才清除', async (t) => {
+  setup(t);
+  let status = 503;
+  let networkError = false;
+  let unauthorized = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (networkError) throw new TypeError('Failed to fetch');
+    return new Response('{"error":"test"}', {status});
+  });
+  setToken('teacher', 'permanent-teacher-token');
+  const restore = () => api('/api/auth/me', {kind:'teacher',onUnauthorized:()=>unauthorized++});
+  for (status of [503, 403]) {
+    await assert.rejects(restore);
+    assert.equal(getToken('teacher'), 'permanent-teacher-token');
+  }
+  networkError = true;
+  await assert.rejects(restore);
+  assert.equal(getToken('teacher'), 'permanent-teacher-token');
+  assert.equal(unauthorized, 0);
+  networkError = false;
+  status = 401;
+  await assert.rejects(restore);
+  assert.equal(getToken('teacher'), null);
+  assert.equal(unauthorized, 1);
+});

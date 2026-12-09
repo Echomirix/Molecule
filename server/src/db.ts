@@ -14,6 +14,7 @@
  *   3. 类型转换写 CAST(x AS INTEGER),不用 PostgreSQL 专有的 :: 语法
  *   4. 数组参数展开成 IN ($1,$2,…),不用 ANY($n::type[])
  * 这些约定在迁移时逐条落实(见各 service 的 SQL)。
+ * 绑定码有效期是例外：兑换条件必须使用数据库执行时刻，避免请求排队期间码过期仍能兑换。
  */
 
 export interface QueryResult<T = any> {
@@ -23,6 +24,8 @@ export interface QueryResult<T = any> {
 
 export interface DbDriver {
     query<T = any>(sql: string, params?: unknown[]): Promise<QueryResult<T>>;
+    batch?<T = any>(statements: Array<{sql: string; params?: unknown[]}>): Promise<Array<QueryResult<T>>>;
+    nowSql?(): string;
 
     /**
      * 确保目标数据库存在(不存在则创建),让部署省掉手工 createdb。
@@ -51,6 +54,16 @@ function requireDriver(): DbDriver {
 /** 查询入口(签名与原先的 pg Pool 一致,因此调用方无需改动) */
 export const pool = {
     query: <T = any>(sql: string, params?: unknown[]) => requireDriver().query<T>(sql, params),
+    batch: <T = any>(statements: Array<{sql: string; params?: unknown[]}>) => {
+        const driver = requireDriver();
+        if (!driver.batch) throw new Error('数据库驱动不支持原子 batch');
+        return driver.batch<T>(statements);
+    },
+    nowSql: () => {
+        const driver = requireDriver();
+        if (!driver.nowSql) throw new Error('数据库驱动不支持数据库时刻表达式');
+        return driver.nowSql();
+    },
 };
 
 /**

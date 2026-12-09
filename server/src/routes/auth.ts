@@ -17,7 +17,7 @@ authRouter.post('/bind', async (c) => {
             teacher_token: result.teacher_token,
             teacher_name: result.teacher_name,
             teacher_id: result.teacher_id,
-            classrooms: await authorizedClassrooms(result.teacher_id),
+            classrooms: result.classrooms,
         });
     } catch (err: any) {
         const msg = err?.message;

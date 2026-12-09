@@ -1,6 +1,7 @@
 <script lang="ts" setup>
-import {onMounted, ref} from 'vue';
+import {computed, onMounted, ref} from 'vue';
 import {api} from '../lib/api';
+import {bindCodeQrSvg} from '../lib/bind-qr';
 import {copyText} from '../lib/clipboard';
 import {toast} from '../lib/toast';
 import Modal from '../components/Modal.vue';
@@ -43,6 +44,10 @@ const showAuthorize = ref(false);
 const current = ref<Teacher | null>(null);
 const formName = ref('');
 const bindCode = ref('');
+const generatingBindCode = ref(false);
+const bindCodeQr = computed(() => bindCode.value
+  ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(bindCodeQrSvg(bindCode.value))}`
+  : '');
 const devices = ref<Device[]>([]);
 const authorizeIds = ref<string[]>([]);
 /** 打开弹窗时该教师已授权的教室,用于提交时算差异(新增 / 取消) */
@@ -101,11 +106,20 @@ async function doDelete() {
 
 // 绑定码
 async function doGenBindCode() {
-  const r = await api<{ bind_token: string }>(`/api/admin/teachers/${current.value!.id}/bind-code`, {
-    method: 'POST',
-    body: {}
-  });
-  bindCode.value = r.bind_token;
+  const teacherId = current.value?.id;
+  if (!teacherId || generatingBindCode.value) return;
+  generatingBindCode.value = true;
+  try {
+    const r = await api<{ bind_token: string }>(`/api/admin/teachers/${teacherId}/bind-code`, {
+      method: 'POST',
+      body: {}
+    });
+    if (showBindCode.value && current.value?.id === teacherId) bindCode.value = r.bind_token;
+  } catch (error: any) {
+    toast(error.message ?? '生成绑定码失败', 'error');
+  } finally {
+    generatingBindCode.value = false;
+  }
 }
 
 async function copyBindCode() {
@@ -284,10 +298,12 @@ function openBindCode(t: Teacher) {
     <!-- 绑定码 -->
     <Modal v-model="showBindCode" title="生成绑定码">
       <p class="caption" style="margin-bottom: 12px">为教师「{{ current?.name }}」生成一次性绑定码(5 分钟有效)</p>
-      <button class="btn btn-primary" style="width: 100%" @click="doGenBindCode">
-        <i class="fa-solid fa-qrcode"/> 生成绑定码
+      <button :disabled="generatingBindCode" class="btn btn-primary" style="width: 100%" @click="doGenBindCode">
+        <i class="fa-solid fa-qrcode"/> {{ generatingBindCode ? '生成中…' : '生成绑定码' }}
       </button>
       <div v-if="bindCode" class="bindcode-box">
+        <img :src="bindCodeQr" class="bindcode-qr" width="246" height="246" alt="教师身份绑定二维码"/>
+        <p class="caption">教师打开绑定页，选择「扫码绑定」扫描此码。一次性使用，5 分钟内有效。</p>
         <code class="bindcode">{{ bindCode }}</code>
         <button class="btn btn-secondary" style="margin-top: 12px" @click="copyBindCode">复制绑定码</button>
       </div>
@@ -494,6 +510,17 @@ function openBindCode(t: Teacher) {
 .bindcode-box {
   margin-top: 16px;
   text-align: center;
+}
+
+.bindcode-qr {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto 12px;
+}
+
+.bindcode-box .caption {
+  margin-bottom: 12px;
 }
 
 .bindcode {

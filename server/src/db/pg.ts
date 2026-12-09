@@ -24,6 +24,11 @@ export class PgDriver implements DbDriver
         });
     }
 
+    nowSql(): string
+    {
+        return 'clock_timestamp()';
+    }
+
     /**
      * 确保目标数据库存在,不存在则自动创建 —— 部署时省掉手工 `createdb` 的一步。
      *
@@ -89,6 +94,32 @@ export class PgDriver implements DbDriver
             // pg 的 rowCount 在 SELECT 时是行数,在 UPDATE/DELETE 时是影响行数
             rowCount: res.rowCount ?? 0,
         };
+    }
+
+    async batch<T = any>(statements: Array<{sql: string; params?: unknown[]}>): Promise<Array<QueryResult<T>>>
+    {
+        const client = await this.pool.connect();
+        try
+        {
+            await client.query('BEGIN');
+            const results: Array<QueryResult<T>> = [];
+            for (const {sql, params} of statements)
+            {
+                const result = await client.query(sql, params as any[] | undefined);
+                results.push({rows: result.rows as T[], rowCount: result.rowCount ?? 0});
+            }
+            await client.query('COMMIT');
+            return results;
+        }
+        catch (error)
+        {
+            await client.query('ROLLBACK').catch(() => undefined);
+            throw error;
+        }
+        finally
+        {
+            client.release();
+        }
     }
 
     async close(): Promise<void>

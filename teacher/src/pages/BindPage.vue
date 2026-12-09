@@ -1,26 +1,34 @@
 <script lang="ts" setup>
 import {ref} from 'vue';
 import {api} from '../lib/api';
+import {parseBindCode} from '../lib/bind-code';
 import {setTeacher, setTeacherToken, type TeacherInfo} from '../lib/store';
 import {toast} from '../lib/toast';
+import QrScanner from '../components/QrScanner.vue';
 
 const emit = defineEmits<{ (e: 'bound'): void }>();
 
 const code = ref('');
 const loading = ref(false);
 const mode = ref<'input' | 'scan'>('input');
+const scanning = ref(false);
 
 interface BindResponse extends TeacherInfo {
   teacher_token: string;
 }
 
 async function doBind() {
-  if (!code.value.trim()) return;
+  if (loading.value || !code.value.trim()) return;
+  const token = parseBindCode(code.value, window.location.origin);
+  if (!token) {
+    toast('绑定码格式不正确，请粘贴管理员生成的完整绑定码。', 'error');
+    return;
+  }
   loading.value = true;
   try {
     const res = await api<BindResponse>('/api/auth/bind', {
       method: 'POST',
-      body: {token: code.value.trim()},
+      body: {token},
       kind: 'teacher',
     });
     setTeacherToken(res.teacher_token);
@@ -32,6 +40,21 @@ async function doBind() {
   } finally {
     loading.value = false;
   }
+}
+
+async function onScanned(text: string) {
+  if (loading.value) return;
+  scanning.value = false;
+  mode.value = 'input';
+  const token = parseBindCode(text, window.location.origin);
+  if (!token) {
+    const value = text.trim();
+    const isClassroomId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+    toast(isClassroomId ? '这是教室二维码，不能用于绑定教师身份。请扫描管理员生成的绑定码。' : '二维码不是有效的教师身份绑定码，请扫描管理员生成的绑定码。', 'error');
+    return;
+  }
+  code.value = token;
+  await doBind();
 }
 </script>
 
@@ -45,8 +68,8 @@ async function doBind() {
       <p class="caption" style="text-align: center; margin-top: 6px">教师端 · 扫码绑定身份后开始使用</p>
 
       <div class="segmented">
-        <button :class="{ on: mode === 'input' }" class="seg" @click="mode = 'input'">输入绑定码</button>
-        <button :class="{ on: mode === 'scan' }" class="seg" @click="mode = 'scan'">扫码绑定</button>
+        <button :disabled="loading" :class="{ on: mode === 'input' }" class="seg" @click="mode = 'input'; scanning = false">输入绑定码</button>
+        <button :disabled="loading" :class="{ on: mode === 'scan' }" class="seg" @click="mode = 'scan'; scanning = true">扫码绑定</button>
       </div>
 
       <template v-if="mode === 'input'">
@@ -62,8 +85,8 @@ async function doBind() {
       <template v-else>
         <div class="scan-hint">
           <i class="fa-solid fa-camera"/>
-          <p>扫码绑定需配合浏览器摄像头权限</p>
-          <p class="caption">当前版本请使用「输入绑定码」方式,或联系电教管理员</p>
+          <p>将管理员生成的教师绑定码放入取景框</p>
+          <p class="caption">请允许浏览器使用摄像头；也可以切换到「输入绑定码」</p>
         </div>
       </template>
 
@@ -71,6 +94,7 @@ async function doBind() {
         没有绑定码?请联系电教管理员生成
       </p>
     </div>
+    <QrScanner v-if="scanning" tip="请扫描管理员生成的教师身份绑定码" @detected="onScanned" @close="scanning = false; mode = 'input'"/>
   </div>
 </template>
 

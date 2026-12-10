@@ -1,6 +1,29 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {Hono} from 'hono';
 import {parseBearer, signAdminToken, verifyAdminToken} from './middleware.js';
+
+test('通配路由不能跳过注册在路径前缀上的鉴权中间件', async () => {
+    const app = new Hono();
+    app.use('/admin/*', async (c) => c.json({error: '未认证'}, 401));
+    app.get('/admin*', (c) => c.json({private: true}));
+    for (const path of ['/admin', '/admin/private']) {
+        assert.equal((await app.request(path)).status, 401, path);
+    }
+});
+
+test('含编码换行的未匹配路径仍执行全局中间件', async () => {
+    const app = new Hono();
+    let checks = 0;
+    app.use('*', async (_c, next) => {
+        checks++;
+        await next();
+    });
+    app.get('/known', (c) => c.text('ok'));
+    const paths = ['/%0A', '/%0D', '/%E2%80%A8missing', '/%E2%80%A9missing'];
+    for (const path of paths) assert.equal((await app.request(path)).status, 404);
+    assert.equal(checks, paths.length);
+});
 
 // admin token 的签名/校验改成了 Web Crypto,因此这两个函数现在都是异步的
 test('管理员登录保持 24 小时，超过有效期后拒绝访问', async (t) => {

@@ -4,9 +4,11 @@ import {onBeforeUnmount, onMounted, ref, watch} from 'vue';
 const props = withDefaults(defineProps<{
   modelValue: boolean;
   title?: string;
+  /** 请求处理中禁止关闭，避免重开弹窗后重复提交。 */
+  busy?: boolean;
   /** 底部是否固定(行动按钮区) */
   footer?: boolean;
-}>(), {title: '', footer: true});
+}>(), {title: '', footer: true, busy: false});
 
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void;
@@ -20,6 +22,7 @@ watch(() => props.modelValue, (v) => {
 watch(show, (v) => emit('update:modelValue', v));
 
 function close() {
+  if (props.busy) return;
   show.value = false;
 }
 
@@ -35,11 +38,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   <Teleport to="body">
     <Transition name="modal">
       <div v-if="show" class="modal-scrim" @click.self="close">
-        <div aria-modal="true" class="modal-sheet" role="dialog">
+        <div aria-modal="true" :aria-busy="busy" class="modal-sheet" role="dialog">
           <div class="modal-grabber"/>
           <div class="modal-header">
             <h2 v-if="title" class="modal-title">{{ title }}</h2>
-            <button aria-label="关闭" class="modal-close" @click="close">
+            <button :disabled="busy" aria-label="关闭" class="modal-close" @click="close">
               <i class="fa-solid fa-xmark"/>
             </button>
           </div>
@@ -108,6 +111,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.modal-close:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .modal-body {

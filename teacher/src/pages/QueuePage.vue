@@ -17,12 +17,15 @@ interface Call {
   teacher_name: string;
   teacher_id: string | null;
   status: string;
+  playback_revision?: number;
   created_at: string;
 }
 
 const items = ref<Call[]>([]);
 const loading = ref(true);
 const playbackStatus = ref<ClassroomPlaybackStatus | null>(null);
+const cancelling = ref(new Set<string>());
+const cancelledRevisions = ref(new Map<string, number>());
 
 const statusText: Record<string, string> = {
   pending: '待入队', queued: '待播', playing: '播放中',
@@ -38,7 +41,10 @@ async function load(silent = false) {
       api<ClassroomPlaybackStatus>(`/api/classrooms/${cid}/status`, {kind: 'teacher'}).catch(() => null),
     ]);
     if (cid !== currentClassroom.value?.classid) return;
-    items.value = r.items;
+    items.value = r.items.filter(item => {
+      const cancelledRevision = cancelledRevisions.value.get(item.id);
+      return cancelledRevision === undefined || (item.playback_revision ?? 0) > cancelledRevision;
+    });
     playbackStatus.value = status;
   } catch (e: any) {
     if (!silent) toast(e.message ?? '加载失败', 'error');
@@ -52,12 +58,25 @@ function isMine(c: Call): boolean {
 }
 
 async function cancel(c: Call) {
+  const revision = c.playback_revision ?? 0;
+  const cancelledRevision = cancelledRevisions.value.get(c.id);
+  if (cancelledRevision !== undefined && revision <= cancelledRevision) return;
+  if (cancelling.value.has(c.id)) return;
+  cancelling.value = new Set(cancelling.value).add(c.id);
   try {
     await api(`/api/calls/${c.id}`, {method: 'DELETE', kind: 'teacher'});
+    cancelledRevisions.value = new Map(cancelledRevisions.value).set(
+      c.id, Math.max(cancelledRevision ?? -1, revision),
+    );
+    items.value = items.value.filter(item => item.id !== c.id);
     toast('已撤销', 'info');
-    load();
+    await load();
   } catch (e: any) {
     toast(e.message ?? '撤销失败', 'error');
+  } finally {
+    const next = new Set(cancelling.value);
+    next.delete(c.id);
+    cancelling.value = next;
   }
 }
 
@@ -128,8 +147,8 @@ watch(() => currentClassroom.value?.classid, () => {
             <span class="caption">{{ c.teacher_name }} · {{ fmt(c.created_at) }}</span>
           </div>
         </div>
-        <button v-if="isMine(c)" class="cancel-btn" @click="cancel(c)">
-          撤销
+        <button v-if="isMine(c)" :disabled="cancelling.has(c.id)" class="cancel-btn" @click="cancel(c)">
+          {{ cancelling.has(c.id) ? '撤销中…' : '撤销' }}
         </button>
       </div>
     </div>

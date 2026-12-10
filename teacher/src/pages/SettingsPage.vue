@@ -16,8 +16,11 @@ const importText = ref('');
 const importPreview = ref<{ added: number; skipped: number } | null>(null);
 const showAddStudent = ref(false);
 const newStudentName = ref('');
+const addingStudent = ref(false);
 const showDeleteStudent = ref(false);
 const deleteTarget = ref<{ id: number; name: string } | null>(null);
+const deletingStudent = ref(false);
+const importingStudents = ref(false);
 
 // 预设
 const reasonPresets = ref<string[]>([]);
@@ -25,6 +28,7 @@ const locationPresets = ref<string[]>([]);
 const showAddPreset = ref(false);
 const presetKind = ref<'reason' | 'location'>('reason');
 const presetValue = ref('');
+const addingPreset = ref(false);
 
 const cid = computed(() => currentClassroom.value?.classid ?? '');
 
@@ -54,6 +58,7 @@ const showConfirm = ref(false);
 
 /** 扫到内容:先查教室信息,弹确认窗;真正绑定在 doBind 里 */
 async function onScanned(text: string) {
+  if (looking.value || binding.value) return;
   showScan.value = false; // 先关摄像头(释放设备),再走网络
   const classid = text.trim();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(classid)) {
@@ -83,6 +88,7 @@ function closeConfirm() {
 
 /** 确认绑定:把教室加进自己的列表 */
 async function doBind() {
+  if (binding.value) return;
   const target = scanResult.value;
   if (!target) return;
 
@@ -146,8 +152,10 @@ function openAddStudent() {
 }
 
 async function addStudent() {
+  if (addingStudent.value) return;
   const classid = requireClassroom();
   if (!classid) return;
+  addingStudent.value = true;
   try {
     await api('/api/students', {method: 'POST', body: {classid, name: newStudentName.value}, kind: 'teacher'});
     showAddStudent.value = false;
@@ -156,6 +164,8 @@ async function addStudent() {
     loadStudents();
   } catch (e: any) {
     toast(e.message ?? '添加失败', 'error');
+  } finally {
+    addingStudent.value = false;
   }
 }
 
@@ -165,8 +175,10 @@ function confirmRemove(s: { id: number; name: string }) {
 }
 
 async function doRemoveStudent() {
+  if (deletingStudent.value || !deleteTarget.value) return;
   const classid = requireClassroom();
   if (!classid) return;
+  deletingStudent.value = true;
   try {
     await api(`/api/students/${deleteTarget.value!.id}?classid=${classid}`, {method: 'DELETE', kind: 'teacher'});
     showDeleteStudent.value = false;
@@ -174,6 +186,8 @@ async function doRemoveStudent() {
     loadStudents();
   } catch (e: any) {
     toast(e.message ?? '删除失败', 'error');
+  } finally {
+    deletingStudent.value = false;
   }
 }
 
@@ -195,8 +209,10 @@ function previewImport() {
 }
 
 async function doImport() {
+  if (importingStudents.value) return;
   const classid = requireClassroom();
   if (!classid) return;
+  importingStudents.value = true;
   try {
     const names = importText.value.split('\n').map((s) => s.trim()).filter(Boolean);
     const r = await api<{ added: number; skipped: number }>('/api/students/batch-import', {
@@ -209,6 +225,8 @@ async function doImport() {
     loadStudents();
   } catch (e: any) {
     toast(e.message ?? '导入失败', 'error');
+  } finally {
+    importingStudents.value = false;
   }
 }
 
@@ -221,8 +239,10 @@ function openAddPreset(kind: 'reason' | 'location') {
 }
 
 async function addPreset() {
+  if (addingPreset.value) return;
   const classid = requireClassroom();
   if (!classid) return;
+  addingPreset.value = true;
   try {
     await api('/api/presets', {
       method: 'POST',
@@ -235,11 +255,14 @@ async function addPreset() {
     loadPresets();
   } catch (e: any) {
     toast(e.message ?? '添加失败', 'error');
+  } finally {
+    addingPreset.value = false;
   }
 }
 
 // 队列刷新间隔(秒)。存在浏览器本地,队列页下次进入时按新值轮询。
 const pollSeconds = ref(getQueuePollSeconds());
+const loggingOut = ref(false);
 
 function savePoll() {
   const n = Number(pollSeconds.value);
@@ -255,6 +278,8 @@ function savePoll() {
 
 // 退出(取消本机绑定)
 function logout() {
+  if (loggingOut.value) return;
+  loggingOut.value = true;
   // 先把吊销请求发出去(token 此刻还在,api 会在返回 Promise 前同步发起 fetch),
   // 再立刻清理本地状态并跳转 —— 退出是本地行为,不能由网络决定。
   // 原实现把 clearAuth/reload 放在 await 之后:网络慢或服务器不可达时会一直
@@ -313,7 +338,7 @@ function logout() {
     <QrScanner v-if="showScan" @detected="onScanned" @close="showScan = false"/>
 
     <!-- 二级确认:二维码里只有编号,名称是刚查出来的,让教师核对后再绑定 -->
-    <Modal v-model="showConfirm" title="确认添加教室">
+    <Modal v-model="showConfirm" :busy="binding" title="确认添加教室">
       <div v-if="scanResult" style="text-align: center; padding: 4px 0 8px">
         <i class="fa-solid fa-chalkboard" style="color: var(--blue); font-size: 30px"/>
         <div style="font-size: 17px; font-weight: 600; margin: 12px 0 8px">
@@ -325,7 +350,7 @@ function logout() {
         </p>
       </div>
       <template #footer>
-        <button class="btn btn-secondary" @click="closeConfirm">取消</button>
+        <button :disabled="binding" class="btn btn-secondary" @click="closeConfirm">取消</button>
         <button :disabled="binding" class="btn btn-primary" @click="doBind">
           {{ binding ? '绑定中…' : '确认绑定' }}
         </button>
@@ -385,9 +410,9 @@ function logout() {
     <!-- 退出 -->
     <div class="section-label"></div>
     <div class="group" style="margin: 0 16px">
-      <button class="row" @click="logout">
+      <button :disabled="loggingOut" class="row" @click="logout">
         <i class="fa-solid fa-arrow-right-from-bracket" style="color: var(--red)"/>
-        <span style="color: var(--red)">退出登录</span>
+        <span style="color: var(--red)">{{ loggingOut ? '正在退出…' : '退出登录' }}</span>
       </button>
     </div>
 
@@ -400,45 +425,53 @@ function logout() {
     </div>
 
     <!-- 批量导入弹窗 -->
-    <Modal v-model="showImport" title="批量导入名单">
+    <Modal v-model="showImport" :busy="importingStudents" title="批量导入名单">
       <p class="caption" style="margin-bottom: 12px">每行一个姓名,自动去重</p>
-      <textarea v-model="importText" class="field import-area" placeholder="张三&#10;李四&#10;王五" rows="8"/>
+      <textarea v-model="importText" :disabled="importingStudents" class="field import-area" placeholder="张三&#10;李四&#10;王五" rows="8"/>
       <div v-if="importPreview" class="preview">
         将新增 <b>{{ importPreview.added }}</b> 人,跳过 <b>{{ importPreview.skipped }}</b> 个重复
       </div>
       <template #footer>
-        <button class="btn btn-secondary" @click="showImport = false">取消</button>
-        <button v-if="!importPreview" :disabled="!importText.trim()" class="btn btn-primary" @click="previewImport">
+        <button :disabled="importingStudents" class="btn btn-secondary" @click="showImport = false">取消</button>
+        <button v-if="!importPreview" :disabled="importingStudents || !importText.trim()" class="btn btn-primary" @click="previewImport">
           预览
         </button>
-        <button v-else class="btn btn-primary" @click="doImport">确认导入</button>
+        <button v-else :disabled="importingStudents" class="btn btn-primary" @click="doImport">
+          {{ importingStudents ? '导入中…' : '确认导入' }}
+        </button>
       </template>
     </Modal>
 
     <!-- 添加学生 -->
-    <Modal v-model="showAddStudent" title="添加学生">
-      <input v-model="newStudentName" class="field" placeholder="学生姓名"/>
+    <Modal v-model="showAddStudent" :busy="addingStudent" title="添加学生">
+      <input v-model="newStudentName" :disabled="addingStudent" class="field" placeholder="学生姓名"/>
       <template #footer>
-        <button class="btn btn-secondary" @click="showAddStudent = false">取消</button>
-        <button :disabled="!newStudentName.trim()" class="btn btn-primary" @click="addStudent">添加</button>
+        <button :disabled="addingStudent" class="btn btn-secondary" @click="showAddStudent = false">取消</button>
+        <button :disabled="addingStudent || !newStudentName.trim()" class="btn btn-primary" @click="addStudent">
+          {{ addingStudent ? '添加中…' : '添加' }}
+        </button>
       </template>
     </Modal>
 
     <!-- 添加预设 -->
-    <Modal v-model="showAddPreset" :title="presetKind === 'reason' ? '添加原因预设' : '添加地点预设'">
-      <input v-model="presetValue" :placeholder="presetKind === 'reason' ? '如:订正作业' : '如:教务处'" class="field"/>
+    <Modal v-model="showAddPreset" :busy="addingPreset" :title="presetKind === 'reason' ? '添加原因预设' : '添加地点预设'">
+      <input v-model="presetValue" :disabled="addingPreset" :placeholder="presetKind === 'reason' ? '如:订正作业' : '如:教务处'" class="field"/>
       <template #footer>
-        <button class="btn btn-secondary" @click="showAddPreset = false">取消</button>
-        <button :disabled="!presetValue.trim()" class="btn btn-primary" @click="addPreset">添加</button>
+        <button :disabled="addingPreset" class="btn btn-secondary" @click="showAddPreset = false">取消</button>
+        <button :disabled="addingPreset || !presetValue.trim()" class="btn btn-primary" @click="addPreset">
+          {{ addingPreset ? '添加中…' : '添加' }}
+        </button>
       </template>
     </Modal>
 
     <!-- 删除学生确认 -->
-    <Modal v-model="showDeleteStudent" title="删除学生">
+    <Modal v-model="showDeleteStudent" :busy="deletingStudent" title="删除学生">
       <p style="color: var(--text-secondary)">确定从名单删除「{{ deleteTarget?.name }}」吗?</p>
       <template #footer>
-        <button class="btn btn-secondary" @click="showDeleteStudent = false">取消</button>
-        <button class="btn btn-danger" @click="doRemoveStudent">删除</button>
+        <button :disabled="deletingStudent" class="btn btn-secondary" @click="showDeleteStudent = false">取消</button>
+        <button :disabled="deletingStudent" class="btn btn-danger" @click="doRemoveStudent">
+          {{ deletingStudent ? '删除中…' : '删除' }}
+        </button>
       </template>
     </Modal>
   </div>

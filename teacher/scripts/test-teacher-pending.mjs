@@ -1,0 +1,252 @@
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import ts from 'typescript';
+
+const source = readFileSync(new URL('../src/pages/SettingsPage.vue', import.meta.url), 'utf8');
+const script = source.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1].replace(/^import .*;\r?$/gm, '');
+const {outputText} = ts.transpileModule(script, {compilerOptions: {target: ts.ScriptTarget.ES2022}});
+const factory = new Function(
+  'computed', 'onMounted', 'ref', 'api', 'getQueuePollSeconds', 'setQueuePollSeconds',
+  'clearAuth', 'currentClassroom', 'setCurrentClassid', 'setTeacher', 'store', 'toast', 'disconnectWs',
+  `${outputText}\nreturn {addStudent, addingStudent, newStudentName, showAddStudent, doImport, importingStudents, importText, doRemoveStudent, deletingStudent, deleteTarget, addPreset, addingPreset, presetValue, presetKind};`,
+);
+
+function setup(api) {
+  const classroom = {value: {classid: 'room-1'}};
+  const store = {teacher: {classrooms: []}};
+  return factory(
+    fn => ({get value() { return fn(); }}), () => {}, value => ({value}), api,
+    () => 5, () => 5000, () => {}, classroom, () => {}, () => {}, store, () => {}, () => {},
+  );
+}
+
+test('添加学生的慢请求期间阻止并发提交，结束后允许重试', async () => {
+  let finish;
+  let posts = 0;
+  const controller = setup((url, options = {}) => {
+    if (options.method === 'POST') {
+      posts++;
+      return new Promise((resolve, reject) => { finish = {resolve, reject}; });
+    }
+    return Promise.resolve({items: []});
+  });
+  controller.newStudentName.value = '小明';
+  controller.showAddStudent.value = true;
+
+  const first = controller.addStudent();
+  const second = controller.addStudent();
+  assert.equal(posts, 1);
+  assert.equal(controller.addingStudent.value, true);
+  finish.reject(new Error('网络暂时不可用'));
+  await Promise.all([first, second]);
+  assert.equal(controller.addingStudent.value, false);
+
+  const retry = controller.addStudent();
+  assert.equal(posts, 2);
+  finish.resolve({});
+  await retry;
+  assert.equal(controller.addingStudent.value, false);
+});
+
+test('添加学生按钮显示进行状态并在请求中禁用，同时锁定弹窗关闭', () => {
+  assert.match(source, /:busy="addingStudent" title="添加学生"/);
+  assert.match(source, /:disabled="addingStudent \|\| !newStudentName\.trim\(\)"[^>]*@click="addStudent"/);
+  assert.match(source, /\{\{ addingStudent \? '添加中…' : '添加' \}\}/);
+});
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+  return {promise, resolve, reject};
+}
+
+function writeHarness(operation, setupForm) {
+  const writes = [];
+  let pending;
+  const controller = setup((url, options = {}) => {
+    if (options.method === 'POST' || options.method === 'DELETE') {
+      writes.push({url, options});
+      pending = deferred();
+      return pending.promise;
+    }
+    return Promise.resolve({items: []});
+  });
+  setupForm(controller);
+  return {controller, writes, run: () => controller[operation](), get pending() { return pending; }};
+}
+
+test('批量导入、添加预设和删除学生在慢请求期间均阻止重入，失败后可重试', async () => {
+  const cases = [
+    {operation: 'doImport', state: 'importingStudents', setup: c => { c.importText.value = '小红\n小蓝'; }},
+    {operation: 'addPreset', state: 'addingPreset', setup: c => { c.presetValue.value = '订正作业'; }},
+    {operation: 'doRemoveStudent', state: 'deletingStudent', setup: c => { c.deleteTarget.value = {id: 8, name: '小明'}; }},
+  ];
+  for (const item of cases) {
+    const harness = writeHarness(item.operation, item.setup);
+    const first = harness.run();
+    const duplicate = harness.run();
+    assert.equal(harness.writes.length, 1, `${item.operation} 重入时只发送一次`);
+    assert.equal(harness.controller[item.state].value, true);
+    harness.pending.reject(new Error('网络暂时不可用'));
+    await Promise.all([first, duplicate]);
+    assert.equal(harness.controller[item.state].value, false);
+    const retry = harness.run();
+    assert.equal(harness.writes.length, 2, `${item.operation} 失败后允许重试`);
+    harness.pending.resolve({added: 2, skipped: 0});
+    await retry;
+    assert.equal(harness.controller[item.state].value, false);
+  }
+});
+
+test('设置表单字段在对应提交期间禁用', () => {
+  assert.match(source, /:disabled="importingStudents" class="field import-area"/);
+  assert.match(source, /:disabled="addingStudent" class="field" placeholder="学生姓名"/);
+  assert.match(source, /:disabled="addingPreset" :placeholder=/);
+});
+
+function controllerFromPage(path, bindings, returned) {
+  const component = readFileSync(new URL(path, import.meta.url), 'utf8');
+  const pageScript = component.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1].replace(/^import .*;\r?$/gm, '');
+  const {outputText: js} = ts.transpileModule(pageScript, {compilerOptions: {target: ts.ScriptTarget.ES2022}});
+  return new Function(...Object.keys(bindings), `${js}\nreturn ${returned};`)(...Object.values(bindings));
+}
+
+test('队列撤销在刷新结果返回前保持锁定', async () => {
+  let deleteCount = 0;
+  let refreshStarted;
+  const refreshing = deferred();
+  const refreshSignal = new Promise(resolve => { refreshStarted = resolve; });
+  const classroom = {value: {classid: 'room-1'}};
+  const c = {id: 'call-1', teacher_id: 'teacher-1'};
+  const controller = controllerFromPage('../src/pages/QueuePage.vue', {
+    onBeforeUnmount: () => {}, onMounted: () => {}, ref: value => ({value}), watch: () => {},
+    api: (url, options = {}) => {
+      if (options.method === 'DELETE') { deleteCount++; return Promise.resolve({}); }
+      if (url.includes('/queue?')) { refreshStarted(); return refreshing.promise; }
+      return Promise.resolve(null);
+    }, getQueuePollMs: () => 1000, currentClassroom: classroom,
+    store: {teacher: {teacher_id: 'teacher-1'}}, toast: () => {}, connectWs: () => {},
+    onWsMessage: () => () => {}, lastSeenText: () => '', playbackStatusText: () => '',
+  }, '{cancel, cancelling, items}');
+
+  const first = controller.cancel(c);
+  const duplicate = controller.cancel(c);
+  assert.equal(deleteCount, 1);
+  await refreshSignal;
+  assert.equal(controller.cancelling.value.has(c.id), true);
+  await controller.cancel(c);
+  assert.equal(deleteCount, 1);
+  refreshing.resolve({items: []});
+  await Promise.all([first, duplicate]);
+  assert.equal(controller.cancelling.value.has(c.id), false);
+});
+
+test('撤销成功但队列刷新失败时，已撤销条目仍从列表移除', async () => {
+  const classroom = {value: {classid: 'room-1'}};
+  const c = {id: 'call-2', teacher_id: 'teacher-1'};
+  let queueLoads = 0;
+  const controller = controllerFromPage('../src/pages/QueuePage.vue', {
+    onBeforeUnmount: () => {}, onMounted: () => {}, ref: value => ({value}), watch: () => {},
+    api: (url, options = {}) => {
+      if (options.method === 'DELETE') return Promise.resolve({});
+      if (url.includes('/queue?')) { queueLoads++; return Promise.reject(new Error('503')); }
+      return Promise.resolve(null);
+    }, getQueuePollMs: () => 1000, currentClassroom: classroom,
+    store: {teacher: {teacher_id: 'teacher-1'}}, toast: () => {}, connectWs: () => {},
+    onWsMessage: () => () => {}, lastSeenText: () => '', playbackStatusText: () => '',
+  }, '{cancel, cancelling, items}');
+  controller.items.value = [c];
+  await controller.cancel(c);
+  assert.equal(queueLoads, 1);
+  assert.equal(controller.items.value.some(item => item.id === c.id), false);
+  assert.equal(controller.cancelling.value.has(c.id), false);
+});
+
+test('旧版本的迟到轮询隐藏，同一呼叫重播的新版本仍可显示和撤销', async () => {
+  const classroom = {value: {classid: 'room-1'}};
+  const oldCall = {id: 'call-reused', playback_revision: 0, teacher_id: 'teacher-1'};
+  const replayedCall = {...oldCall, playback_revision: 1};
+  const queueResponses = [
+    [oldCall],
+    [oldCall, replayedCall],
+    [replayedCall],
+  ];
+  let deleteCount = 0;
+  const controller = controllerFromPage('../src/pages/QueuePage.vue', {
+    onBeforeUnmount: () => {}, onMounted: () => {}, ref: value => ({value}), watch: () => {},
+    api: (url, options = {}) => {
+      if (options.method === 'DELETE') { deleteCount++; return Promise.resolve({}); }
+      if (url.includes('/queue?')) return Promise.resolve({items: queueResponses.shift() ?? []});
+      return Promise.resolve(null);
+    }, getQueuePollMs: () => 1000, currentClassroom: classroom,
+    store: {teacher: {teacher_id: 'teacher-1'}}, toast: () => {}, connectWs: () => {},
+    onWsMessage: () => () => {}, lastSeenText: () => '', playbackStatusText: () => '',
+  }, '{cancel, items, load}');
+
+  controller.items.value = [oldCall];
+  await controller.cancel(oldCall);
+  assert.equal(deleteCount, 1);
+  assert.deepEqual(controller.items.value, []);
+
+  await controller.load();
+  assert.deepEqual(controller.items.value.map(item => item.playback_revision), [1]);
+  await controller.cancel(oldCall);
+  assert.equal(deleteCount, 1, '已取消的旧版本不会再次发送 DELETE');
+
+  await controller.cancel(replayedCall);
+  assert.equal(deleteCount, 2, '更高 revision 的重播仍允许撤销');
+  assert.deepEqual(controller.items.value, []);
+});
+
+test('历史重复播报慢请求期间只发送一次，失败后恢复重试', async () => {
+  let posts = 0;
+  let pending;
+  const classroom = {value: {classid: 'room-1', name: '一班'}};
+  const controller = controllerFromPage('../src/pages/HistoryPage.vue', {
+    onBeforeUnmount: () => {}, onMounted: () => {}, ref: value => ({value}), watch: () => {},
+    api: (url, options = {}) => {
+      if (options.method === 'POST') { posts++; pending = deferred(); return pending.promise; }
+      return Promise.resolve({items: [], total: 0});
+    }, currentClassroom: classroom, toast: () => {}, Modal: {},
+  }, '{doRepeat, repeating, repeatTarget, showRepeat}');
+  controller.repeatTarget.value = {id: 'call-1', kind: 'call', student_name: '小明'};
+  controller.showRepeat.value = true;
+  const first = controller.doRepeat();
+  await controller.doRepeat();
+  assert.equal(posts, 1);
+  assert.equal(controller.repeating.value, true);
+  pending.reject(new Error('网络暂时不可用'));
+  await first;
+  assert.equal(controller.repeating.value, false);
+  const retry = controller.doRepeat();
+  assert.equal(posts, 2);
+  pending.resolve({classroom_online: true});
+  await retry;
+  assert.equal(controller.repeating.value, false);
+});
+
+test('呼叫确认慢请求期间只发送一次，失败后恢复重试', async () => {
+  let posts = 0;
+  let pending;
+  const classroom = {value: {classid: 'room-1'}};
+  const controller = controllerFromPage('../src/pages/CallPage.vue', {
+    computed: fn => ({get value() { return fn(); }}), onMounted: () => {}, ref: value => ({value}), watch: () => {},
+    api: (url, options = {}) => { posts++; pending = deferred(); return pending.promise; },
+    currentClassroom: classroom, setCurrentClassid: () => {}, store: {teacher: {teacher_name: '老师', classrooms: []}},
+    toast: () => {}, Modal: {}, PickerField: {},
+  }, '{doCall, submitting}');
+  const first = controller.doCall();
+  await controller.doCall();
+  assert.equal(posts, 1);
+  assert.equal(controller.submitting.value, true);
+  pending.reject(new Error('网络暂时不可用'));
+  await first;
+  assert.equal(controller.submitting.value, false);
+  const retry = controller.doCall();
+  assert.equal(posts, 2);
+  pending.resolve({classroom_online: true});
+  await retry;
+  assert.equal(controller.submitting.value, false);
+});

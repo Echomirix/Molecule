@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node scripts/test-api.mjs && node scripts/test-bind-code.mjs && node scripts/test-bind-qr.mjs && node scripts/test-scanner.mjs",
+    "test": "node scripts/test-api.mjs && node scripts/test-bind-code.mjs && node scripts/test-bind-qr.mjs && node scripts/test-scanner.mjs && node scripts/test-modal-pending.mjs && node scripts/test-admin-pending.mjs && node scripts/test-teacher-pending.mjs",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview"

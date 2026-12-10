@@ -12,6 +12,7 @@ const mustChange = ref(false);
 const newPassword = ref('');
 
 async function doLogin() {
+  if (loading.value) return;
   error.value = '';
   if (!username.value || !password.value) {
     error.value = '请输入用户名和密码';
@@ -38,6 +39,7 @@ async function doLogin() {
 }
 
 async function doChangePassword() {
+  if (loading.value) return;
   error.value = '';
   if (newPassword.value.length < 8 || !/[a-zA-Z]/.test(newPassword.value) || !/\d/.test(newPassword.value)) {
     error.value = '密码至少 8 位且含字母和数字';

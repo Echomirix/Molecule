@@ -96,6 +96,7 @@ function openRepeat(c: Call) {
 }
 
 async function doRepeat() {
+  if (repeating.value) return;
   const c = repeatTarget.value;
   if (!c) return;
   repeating.value = true;
@@ -164,7 +165,7 @@ watch(() => currentClassroom.value?.classid, () => load(true));
     </div>
 
     <!-- 重复播报二次确认 -->
-    <Modal v-model="showRepeat" title="重复播报">
+    <Modal v-model="showRepeat" :busy="repeating" title="重复播报">
       <p class="caption" style="margin-bottom: 12px">
         将把下面这条重新推送到「{{ currentClassroom?.name || '当前教室' }}」的播报队列
       </p>
@@ -180,7 +181,7 @@ watch(() => currentClassroom.value?.classid, () => load(true));
         </div>
       </div>
       <template #footer>
-        <button class="btn btn-secondary" @click="showRepeat = false">取消</button>
+        <button :disabled="repeating" class="btn btn-secondary" @click="showRepeat = false">取消</button>
         <button :disabled="repeating" class="btn btn-primary" @click="doRepeat">
           {{ repeating ? '提交中…' : '确认重复播报' }}
         </button>

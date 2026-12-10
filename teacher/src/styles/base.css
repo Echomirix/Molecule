@@ -130,8 +130,9 @@ a {
     color: #fff;
 }
 
-.btn-primary:disabled {
+.btn:disabled {
     opacity: 0.4;
+    cursor: not-allowed;
 }
 
 .btn-secondary {

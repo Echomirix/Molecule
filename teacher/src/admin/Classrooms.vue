@@ -4,6 +4,7 @@ import {api} from '../lib/api';
 import {copyText} from '../lib/clipboard';
 import {toast} from '../lib/toast';
 import Modal from '../components/Modal.vue';
+import {runPending} from '../lib/pending';
 import {lastSeenText, playbackStatusText, type ClassroomPlaybackStatus} from '../lib/playerStatus';
 
 interface Classroom extends ClassroomPlaybackStatus {
@@ -17,6 +18,7 @@ const loading = ref(true);
 const showRename = ref(false);
 const showDelete = ref(false);
 const deleting = ref(false);
+const renaming = ref(false);
 const current = ref<Classroom | null>(null);
 const newName = ref('');
 
@@ -49,10 +51,14 @@ function openRename(c: Classroom) {
 }
 
 async function doRename() {
-  await api(`/api/admin/classrooms/${current.value!.classid}`, {method: 'PATCH', body: {name: newName.value}});
-  toast('已改名', 'success');
-  showRename.value = false;
-  load();
+  await runPending(renaming, async () => {
+    try {
+      await api(`/api/admin/classrooms/${current.value!.classid}`, {method: 'PATCH', body: {name: newName.value}});
+      toast('已改名', 'success');
+      showRename.value = false;
+      load();
+    } catch (e: any) { toast(e.message ?? '改名失败', 'error'); }
+  });
 }
 
 async function copyClassid(c: Classroom) {
@@ -67,17 +73,14 @@ function openDelete(c: Classroom) {
 }
 
 async function doDelete() {
-  deleting.value = true;
-  try {
-    await api(`/api/admin/classrooms/${current.value!.classid}`, {method: 'DELETE'});
-    toast('教室已删除', 'success');
-    showDelete.value = false;
-    load();
-  } catch (e: any) {
-    toast(e.message ?? '删除失败', 'error');
-  } finally {
-    deleting.value = false;
-  }
+  await runPending(deleting, async () => {
+    try {
+      await api(`/api/admin/classrooms/${current.value!.classid}`, {method: 'DELETE'});
+      toast('教室已删除', 'success');
+      showDelete.value = false;
+      load();
+    } catch (e: any) { toast(e.message ?? '删除失败', 'error'); }
+  });
 }
 </script>
 
@@ -106,16 +109,16 @@ async function doDelete() {
       </div>
     </div>
 
-    <Modal v-model="showRename" title="教室改名">
-      <input v-model="newName" class="field" placeholder="教室名称"/>
+    <Modal v-model="showRename" :busy="renaming" title="教室改名">
+      <input v-model="newName" :disabled="renaming" class="field" placeholder="教室名称"/>
       <template #footer>
-        <button class="btn btn-secondary" @click="showRename = false">取消</button>
-        <button class="btn btn-primary" @click="doRename">保存</button>
+        <button :disabled="renaming" class="btn btn-secondary" @click="showRename = false">取消</button>
+        <button :disabled="renaming" class="btn btn-primary" @click="doRename">{{ renaming ? '保存中…' : '保存' }}</button>
       </template>
     </Modal>
 
     <!-- 删除教室确认 -->
-    <Modal v-model="showDelete" title="删除教室">
+    <Modal v-model="showDelete" :busy="deleting" title="删除教室">
       <p style="color: var(--text-secondary)">
         确定删除教室「{{ current?.name || current?.classid.slice(0, 8) }}」吗?
       </p>
@@ -124,7 +127,7 @@ async function doDelete() {
         若教室端仍在运行,它会重新注册为一个新的教室编号。
       </p>
       <template #footer>
-        <button class="btn btn-secondary" @click="showDelete = false">取消</button>
+        <button :disabled="deleting" class="btn btn-secondary" @click="showDelete = false">取消</button>
         <button :disabled="deleting" class="btn btn-danger" @click="doDelete">
           {{ deleting ? '删除中…' : '确认删除' }}
         </button>

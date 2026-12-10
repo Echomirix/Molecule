@@ -1,6 +1,8 @@
 <script lang="ts" setup>
 import {onMounted, ref} from 'vue';
 import {api, getToken} from '../lib/api';
+import {toast} from '../lib/toast';
+import {runPending} from '../lib/pending';
 
 interface Call {
   id: string;
@@ -20,6 +22,7 @@ const total = ref(0);
 const page = ref(1);
 const pageSize = 20;
 const loading = ref(false);
+const exporting = ref(false);
 const filterClassroom = ref('');
 const filterTeacher = ref('');
 
@@ -44,21 +47,27 @@ async function load() {
 onMounted(load);
 
 async function exportCsv() {
-  const params = new URLSearchParams();
-  if (filterClassroom.value) params.set('classid', filterClassroom.value);
-  if (filterTeacher.value) params.set('teacher_id', filterTeacher.value);
-  const token = getToken('admin');
-  const res = await fetch(`/api/admin/calls/export?${params}`, {
-    headers: {Authorization: `Bearer ${token}`},
+  await runPending(exporting, async () => {
+    try {
+      const params = new URLSearchParams();
+      if (filterClassroom.value) params.set('classid', filterClassroom.value);
+      if (filterTeacher.value) params.set('teacher_id', filterTeacher.value);
+      const token = getToken('admin');
+      const res = await fetch(`/api/admin/calls/export?${params}`, {
+        headers: {Authorization: `Bearer ${token}`},
+      });
+      if (!res.ok) throw new Error('导出失败');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'calls.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e: any) {
+      toast(e.message ?? '导出失败', 'error');
+    }
   });
-  if (!res.ok) return;
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'calls.csv';
-  a.click();
-  URL.revokeObjectURL(url);
 }
 
 function fmt(t: string) {
@@ -73,7 +82,7 @@ function fmt(t: string) {
       <input v-model="filterClassroom" class="field" placeholder="教室 ID"/>
       <input v-model="filterTeacher" class="field" placeholder="教师 ID"/>
       <button class="btn btn-primary" @click="page = 1; load()">查询</button>
-      <button class="btn btn-secondary" @click="exportCsv"><i class="fa-solid fa-file-csv"/> 导出</button>
+      <button :disabled="exporting" class="btn btn-secondary" @click="exportCsv"><i class="fa-solid fa-file-csv"/> {{ exporting ? '导出中…' : '导出' }}</button>
     </div>
 
     <div v-if="loading" class="empty">加载中…</div>

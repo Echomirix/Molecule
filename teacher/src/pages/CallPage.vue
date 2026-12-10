@@ -115,7 +115,7 @@ async function doCall() {
     <div v-if="hasMultipleRooms" class="group" style="margin: 0 16px">
       <label class="row">
         <i class="fa-solid fa-chalkboard" style="color: var(--text-tertiary)"/>
-        <select v-model="store.currentClassid" class="plain-select" @change="setCurrentClassid(store.currentClassid)">
+        <select v-model="store.currentClassid" :disabled="submitting" class="plain-select" @change="setCurrentClassid(store.currentClassid)">
           <option v-for="c in store.teacher!.classrooms" :key="c.classid" :value="c.classid">
             {{ c.name || c.classid.slice(0, 8) }}
           </option>
@@ -134,10 +134,10 @@ async function doCall() {
 
     <!-- 消息格式切换 -->
     <div class="msg-switch">
-      <button :class="{ on: mode === 'call' }" class="seg" @click="mode = 'call'">
+      <button :disabled="submitting" :class="{ on: mode === 'call' }" class="seg" @click="mode = 'call'">
         <i class="fa-solid fa-user"/> 呼叫学生
       </button>
-      <button :class="{ on: mode === 'notice' }" class="seg" @click="mode = 'notice'">
+      <button :disabled="submitting" :class="{ on: mode === 'notice' }" class="seg" @click="mode = 'notice'">
         <i class="fa-solid fa-bullhorn"/> 发送通知
       </button>
     </div>
@@ -190,7 +190,7 @@ async function doCall() {
     </div>
 
     <!-- 二次确认弹窗(自实现) -->
-    <Modal v-model="showConfirm" :title="mode === 'call' ? '确认呼叫' : '确认发送通知'">
+    <Modal v-model="showConfirm" :busy="submitting" :title="mode === 'call' ? '确认呼叫' : '确认发送通知'">
       <div class="confirm-body">
         <template v-if="mode === 'call'">
           <div class="confirm-student">

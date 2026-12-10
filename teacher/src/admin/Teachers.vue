@@ -5,6 +5,7 @@ import {bindCodeQrSvg} from '../lib/bind-qr';
 import {copyText} from '../lib/clipboard';
 import {toast} from '../lib/toast';
 import Modal from '../components/Modal.vue';
+import {runPending} from '../lib/pending';
 
 interface Teacher {
   id: string;
@@ -45,6 +46,16 @@ const current = ref<Teacher | null>(null);
 const formName = ref('');
 const bindCode = ref('');
 const generatingBindCode = ref(false);
+const creating = ref(false);
+const editing = ref(false);
+const deleting = ref(false);
+const authorizing = ref(false);
+const revoking = ref(false);
+const disabling = ref(new Set<string>());
+const devicesLoading = ref(false);
+const devicesError = ref('');
+const authorizeLoading = ref(false);
+const authorizeLoadError = ref('');
 const bindCodeQr = computed(() => bindCode.value
   ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(bindCodeQrSvg(bindCode.value))}`
   : '');
@@ -60,6 +71,8 @@ async function load() {
       api<{ items: Teacher[] }>('/api/admin/teachers').then((r) => r.items),
       api<{ items: Classroom[] }>('/api/admin/classrooms').then((r) => r.items),
     ]);
+  } catch (e: any) {
+    toast(e.message ?? '加载教师列表失败', 'error');
   } finally {
     loading.value = false;
   }
@@ -73,35 +86,61 @@ function notify(m: string, t: 'success' | 'error' | 'info' = 'success') {
 
 // 创建
 async function doCreate() {
-  await api('/api/admin/teachers', {method: 'POST', body: {name: formName.value}});
-  showCreate.value = false;
-  notify('已创建教师');
-  load();
+  await runPending(creating, async () => {
+    try {
+      await api('/api/admin/teachers', {method: 'POST', body: {name: formName.value}});
+      showCreate.value = false;
+      notify('已创建教师');
+      load();
+    } catch (e: any) { notify(e.message ?? '创建失败', 'error'); }
+  });
 }
 
 // 编辑/禁用
 async function doEdit() {
-  await api(`/api/admin/teachers/${current.value!.id}`, {
-    method: 'PATCH',
-    body: {name: formName.value, disabled: current.value!.disabled},
+  await runPending(editing, async () => {
+    try {
+      await api(`/api/admin/teachers/${current.value!.id}`, {
+        method: 'PATCH',
+        body: {name: formName.value, disabled: current.value!.disabled},
+      });
+      showEdit.value = false;
+      notify('已保存');
+      load();
+    } catch (e: any) { notify(e.message ?? '保存失败', 'error'); }
   });
-  showEdit.value = false;
-  notify('已保存');
-  load();
+}
+
+function toggleCurrentDisabled() {
+  if (!editing.value && current.value) current.value.disabled = !current.value.disabled;
 }
 
 async function toggleDisable(t: Teacher) {
-  await api(`/api/admin/teachers/${t.id}`, {method: 'PATCH', body: {disabled: !t.disabled}});
-  notify(t.disabled ? '已启用' : '已禁用');
-  load();
+  if (disabling.value.has(t.id)) return;
+  disabling.value = new Set(disabling.value).add(t.id);
+  try {
+    await api(`/api/admin/teachers/${t.id}`, {method: 'PATCH', body: {disabled: !t.disabled}});
+    t.disabled = !t.disabled;
+    notify(t.disabled ? '已禁用' : '已启用');
+    await load();
+  } catch (e: any) { notify(e.message ?? '操作失败', 'error'); }
+  finally {
+    const next = new Set(disabling.value);
+    next.delete(t.id);
+    disabling.value = next;
+  }
 }
 
 // 删除
 async function doDelete() {
-  await api(`/api/admin/teachers/${current.value!.id}`, {method: 'DELETE'});
-  showDelete.value = false;
-  notify('已删除教师');
-  load();
+  await runPending(deleting, async () => {
+    try {
+      await api(`/api/admin/teachers/${current.value!.id}`, {method: 'DELETE'});
+      showDelete.value = false;
+      notify('已删除教师');
+      load();
+    } catch (e: any) { notify(e.message ?? '删除失败', 'error'); }
+  });
 }
 
 // 绑定码
@@ -129,23 +168,45 @@ async function copyBindCode() {
 }
 
 // 设备
-async function openDevices(t: Teacher) {
+async function openDevices(t: Teacher, afterRevoke = false) {
+  if (revoking.value && !afterRevoke) return;
   current.value = t;
   showDevices.value = true;
-  const r = await api<{ items: Device[] }>(`/api/admin/teachers/${t.id}/devices`);
-  devices.value = r.items;
+  devices.value = [];
+  devicesError.value = '';
+  devicesLoading.value = true;
+  try {
+    const r = await api<{ items: Device[] }>(`/api/admin/teachers/${t.id}/devices`);
+    if (current.value?.id === t.id) devices.value = r.items;
+  } catch (e: any) {
+    if (current.value?.id === t.id) devicesError.value = e.message ?? '加载设备失败';
+  } finally {
+    if (current.value?.id === t.id) devicesLoading.value = false;
+  }
 }
 
 async function revokeDevice(d: Device) {
-  await api(`/api/admin/teachers/${current.value!.id}/devices/${d.id}`, {method: 'DELETE'});
-  notify('已吊销该设备');
-  openDevices(current.value!);
+  const teacher = current.value;
+  if (!teacher) return;
+  await runPending(revoking, async () => {
+    try {
+      await api(`/api/admin/teachers/${teacher.id}/devices/${d.id}`, {method: 'DELETE'});
+      notify('已吊销该设备');
+      await openDevices(teacher, true);
+    } catch (e: any) { notify(e.message ?? '吊销失败', 'error'); }
+  });
 }
 
 async function revokeAll() {
-  await api(`/api/admin/teachers/${current.value!.id}/devices`, {method: 'DELETE'});
-  notify('已吊销全部设备');
-  openDevices(current.value!);
+  const teacher = current.value;
+  if (!teacher) return;
+  await runPending(revoking, async () => {
+    try {
+      await api(`/api/admin/teachers/${teacher.id}/devices`, {method: 'DELETE'});
+      notify('已吊销全部设备');
+      await openDevices(teacher, true);
+    } catch (e: any) { notify(e.message ?? '吊销失败', 'error'); }
+  });
 }
 
 // 授权
@@ -153,48 +214,57 @@ async function openAuthorize(t: Teacher) {
   current.value = t;
   authorizeIds.value = [];
   originalIds.value = [];
+  authorizeLoadError.value = '';
+  authorizeLoading.value = true;
   showAuthorize.value = true;
   try {
     // 回填已授权教室(复选框选中):取消勾选即为取消授权
     const r = await api<{ items: Classroom[] }>(`/api/admin/teachers/${t.id}/classrooms`);
     const ids = r.items.map((c) => c.classid);
-    authorizeIds.value = ids;
-    originalIds.value = [...ids];
+    if (current.value?.id === t.id) {
+      authorizeIds.value = ids;
+      originalIds.value = [...ids];
+    }
   } catch (e: any) {
-    notify(e.message ?? '加载已授权教室失败', 'error');
+    if (current.value?.id === t.id) authorizeLoadError.value = e.message ?? '加载已授权教室失败';
+  } finally {
+    if (current.value?.id === t.id) authorizeLoading.value = false;
   }
 }
 
 async function doAuthorize() {
-  const id = current.value!.id;
-  const next = new Set(authorizeIds.value);
-  const prev = new Set(originalIds.value);
-  const toAdd = Array.from(next).filter((cid) => !prev.has(cid));
-  const toRemove = Array.from(prev).filter((cid) => !next.has(cid));
+  if (authorizeLoading.value || authorizeLoadError.value || !current.value) return;
+  await runPending(authorizing, async () => {
+    const id = current.value!.id;
+    const next = new Set(authorizeIds.value);
+    const prev = new Set(originalIds.value);
+    const toAdd = Array.from(next).filter((cid) => !prev.has(cid));
+    const toRemove = Array.from(prev).filter((cid) => !next.has(cid));
 
-  // 没有任何变化就直接关窗,避免产生空的授权/取消请求与审计记录
-  if (toAdd.length === 0 && toRemove.length === 0) {
-    showAuthorize.value = false;
-    return;
-  }
+    // 没有任何变化就直接关窗,避免产生空的授权/取消请求与审计记录
+    if (toAdd.length === 0 && toRemove.length === 0) {
+      showAuthorize.value = false;
+      return;
+    }
 
-  try {
-    // 只提交变化部分:新增走批量接口,取消逐个删除(后端暂未提供批量取消)
-    if (toAdd.length > 0) {
-      await api(`/api/admin/teachers/${id}/authorize`, {
-        method: 'POST',
-        body: {classroom_ids: toAdd},
-      });
+    try {
+      // 只提交变化部分:新增走批量接口,取消逐个删除(后端暂未提供批量取消)
+      if (toAdd.length > 0) {
+        await api(`/api/admin/teachers/${id}/authorize`, {
+          method: 'POST',
+          body: {classroom_ids: toAdd},
+        });
+      }
+      for (const cid of toRemove) {
+        await api(`/api/admin/teachers/${id}/authorize/${cid}`, {method: 'DELETE'});
+      }
+      showAuthorize.value = false;
+      notify(`已更新授权(新增 ${toAdd.length} · 取消 ${toRemove.length})`);
+      load();
+    } catch (e: any) {
+      notify(e.message ?? '更新授权失败', 'error');
     }
-    for (const cid of toRemove) {
-      await api(`/api/admin/teachers/${id}/authorize/${cid}`, {method: 'DELETE'});
-    }
-    showAuthorize.value = false;
-    notify(`已更新授权(新增 ${toAdd.length} · 取消 ${toRemove.length})`);
-    load();
-  } catch (e: any) {
-    notify(e.message ?? '更新授权失败', 'error');
-  }
+  });
 }
 
 function openCreate() {
@@ -244,8 +314,8 @@ function openBindCode(t: Teacher) {
           </div>
         </div>
         <div class="item-actions">
-          <button :title="t.disabled ? '启用' : '禁用'" class="icon-btn" @click="toggleDisable(t)">
-            <i :class="`fa-solid ${t.disabled ? 'fa-toggle-off' : 'fa-toggle-on'}`"
+          <button :disabled="disabling.has(t.id)" :title="disabling.has(t.id) ? '处理中…' : (t.disabled ? '启用' : '禁用')" class="icon-btn" @click="toggleDisable(t)">
+            <i :class="`fa-solid ${disabling.has(t.id) ? 'fa-spinner fa-spin' : (t.disabled ? 'fa-toggle-off' : 'fa-toggle-on')}`"
                :style="t.disabled ? '' : 'color: var(--green)'"/>
           </button>
           <button class="icon-btn" title="授权教室" @click="openAuthorize(t)"><i class="fa-solid fa-chalkboard"/>
@@ -259,18 +329,18 @@ function openBindCode(t: Teacher) {
     </div>
 
     <!-- 创建 -->
-    <Modal v-model="showCreate" title="新增教师">
-      <input v-model="formName" class="field" placeholder="教师姓名"/>
+    <Modal v-model="showCreate" :busy="creating" title="新增教师">
+      <input v-model="formName" :disabled="creating" class="field" placeholder="教师姓名"/>
       <template #footer>
-        <button class="btn btn-secondary" @click="showCreate = false">取消</button>
-        <button :disabled="!formName.trim()" class="btn btn-primary" @click="doCreate">创建</button>
+        <button :disabled="creating" class="btn btn-secondary" @click="showCreate = false">取消</button>
+        <button :disabled="creating || !formName.trim()" class="btn btn-primary" @click="doCreate">{{ creating ? '创建中…' : '创建' }}</button>
       </template>
     </Modal>
 
     <!-- 编辑 -->
-    <Modal v-model="showEdit" title="编辑教师">
-      <input v-model="formName" class="field" placeholder="教师姓名"/>
-      <div class="switch-row" @click="current!.disabled = !current!.disabled">
+    <Modal v-model="showEdit" :busy="editing" title="编辑教师">
+      <input v-model="formName" :disabled="editing" class="field" placeholder="教师姓名"/>
+      <div :aria-disabled="editing" class="switch-row" @click="toggleCurrentDisabled">
         <div>
           <div class="switch-label">停用账号</div>
           <div class="switch-desc">停用后该教师所有设备立即退出</div>
@@ -280,23 +350,23 @@ function openBindCode(t: Teacher) {
         </div>
       </div>
       <template #footer>
-        <button class="btn btn-secondary" @click="showEdit = false">取消</button>
-        <button :disabled="!formName.trim()" class="btn btn-primary" @click="doEdit">保存</button>
+        <button :disabled="editing" class="btn btn-secondary" @click="showEdit = false">取消</button>
+        <button :disabled="editing || !formName.trim()" class="btn btn-primary" @click="doEdit">{{ editing ? '保存中…' : '保存' }}</button>
       </template>
     </Modal>
 
     <!-- 删除确认 -->
-    <Modal v-model="showDelete" title="删除教师">
+    <Modal v-model="showDelete" :busy="deleting" title="删除教师">
       <p style="color: var(--text-secondary)">确定删除教师「{{ current?.name }}」吗?</p>
       <p class="caption" style="margin-top: 8px">历史呼叫记录将保留,但无法关联教师详情。</p>
       <template #footer>
-        <button class="btn btn-secondary" @click="showDelete = false">取消</button>
-        <button class="btn btn-danger" @click="doDelete">删除</button>
+        <button :disabled="deleting" class="btn btn-secondary" @click="showDelete = false">取消</button>
+        <button :disabled="deleting" class="btn btn-danger" @click="doDelete">{{ deleting ? '删除中…' : '删除' }}</button>
       </template>
     </Modal>
 
     <!-- 绑定码 -->
-    <Modal v-model="showBindCode" title="生成绑定码">
+    <Modal v-model="showBindCode" :busy="generatingBindCode" title="生成绑定码">
       <p class="caption" style="margin-bottom: 12px">为教师「{{ current?.name }}」生成一次性绑定码(5 分钟有效)</p>
       <button :disabled="generatingBindCode" class="btn btn-primary" style="width: 100%" @click="doGenBindCode">
         <i class="fa-solid fa-qrcode"/> {{ generatingBindCode ? '生成中…' : '生成绑定码' }}
@@ -308,50 +378,62 @@ function openBindCode(t: Teacher) {
         <button class="btn btn-secondary" style="margin-top: 12px" @click="copyBindCode">复制绑定码</button>
       </div>
       <template #footer>
-        <button class="btn btn-secondary" @click="showBindCode = false">关闭</button>
+        <button :disabled="generatingBindCode" class="btn btn-secondary" @click="showBindCode = false">{{ generatingBindCode ? '生成中…' : '关闭' }}</button>
       </template>
     </Modal>
 
     <!-- 设备列表 -->
-    <Modal v-model="showDevices" :title="`设备 · ${current?.name}`">
-      <div v-if="devices.length === 0" class="empty">暂无绑定设备</div>
+    <Modal v-model="showDevices" :busy="revoking" :title="`设备 · ${current?.name}`">
+      <div v-if="devicesLoading" class="empty">加载设备中…</div>
+      <div v-else-if="devicesError" class="empty">
+        {{ devicesError }}
+        <button class="btn btn-secondary" style="margin-top: 12px" @click="current && openDevices(current)">重试</button>
+      </div>
+      <div v-else-if="devices.length === 0" class="empty">暂无绑定设备</div>
       <div v-else class="group">
         <div v-for="d in devices" :key="d.id" class="row" style="justify-content: space-between">
           <div>
             <div class="item-name">{{ d.device_info || '未知设备' }}</div>
             <div class="item-meta">token {{ d.token_prefix }}…</div>
           </div>
-          <button class="btn btn-secondary" style="min-height: 32px; padding: 0 12px" @click="revokeDevice(d)">吊销
+          <button :disabled="revoking || devicesLoading" class="btn btn-secondary" style="min-height: 32px; padding: 0 12px" @click="revokeDevice(d)">{{ revoking ? '处理中…' : '吊销' }}
           </button>
         </div>
       </div>
       <template #footer>
-        <button v-if="devices.length > 0" class="btn btn-danger" @click="revokeAll">吊销全部</button>
-        <button class="btn btn-secondary" @click="showDevices = false">关闭</button>
+        <button v-if="devices.length > 0" :disabled="revoking || devicesLoading" class="btn btn-danger" @click="revokeAll">{{ revoking ? '处理中…' : '吊销全部' }}</button>
+        <button :disabled="revoking" class="btn btn-secondary" @click="showDevices = false">关闭</button>
       </template>
     </Modal>
 
     <!-- 授权 -->
-    <Modal v-model="showAuthorize" :title="`授权 · ${current?.name}`">
-      <p class="caption" style="margin-bottom: 12px">
-        勾选即授权,取消勾选即取消授权。已授权的教室默认选中(当前 {{ originalIds.length }} 间)。
-      </p>
-      <div v-if="classrooms.length === 0" class="empty">
-        暂无可授权的教室。请先启动教室 教室播报端(首次连接会自动登记教室),再回到此处授权。
+    <Modal v-model="showAuthorize" :busy="authorizing" :title="`授权 · ${current?.name}`">
+      <div v-if="authorizeLoading" class="empty">加载授权信息中…</div>
+      <div v-else-if="authorizeLoadError" class="empty">
+        {{ authorizeLoadError }}
+        <button class="btn btn-secondary" style="margin-top: 12px" @click="current && openAuthorize(current)">重试</button>
       </div>
-      <div v-else class="group">
-        <label v-for="c in classrooms" :key="c.classid" class="row" style="cursor: pointer">
-          <input v-model="authorizeIds" :value="c.classid" class="checkbox" type="checkbox"/>
-          <div>
-            <div class="item-name">{{ c.name || '未命名教室' }}</div>
-            <div class="item-meta classid">{{ c.classid }}</div>
-          </div>
-          <span :class="{ on: c.online }" class="dot"/>
-        </label>
-      </div>
+      <template v-else>
+        <p class="caption" style="margin-bottom: 12px">
+          勾选即授权,取消勾选即取消授权。已授权的教室默认选中(当前 {{ originalIds.length }} 间)。
+        </p>
+        <div v-if="classrooms.length === 0" class="empty">
+          暂无可授权的教室。请先启动教室 教室播报端(首次连接会自动登记教室),再回到此处授权。
+        </div>
+        <div v-else class="group">
+          <label v-for="c in classrooms" :key="c.classid" class="row" style="cursor: pointer">
+            <input v-model="authorizeIds" :disabled="authorizing" :value="c.classid" class="checkbox" type="checkbox"/>
+            <div>
+              <div class="item-name">{{ c.name || '未命名教室' }}</div>
+              <div class="item-meta classid">{{ c.classid }}</div>
+            </div>
+            <span :class="{ on: c.online }" class="dot"/>
+          </label>
+        </div>
+      </template>
       <template #footer>
-        <button class="btn btn-secondary" @click="showAuthorize = false">取消</button>
-        <button class="btn btn-primary" @click="doAuthorize">保存授权</button>
+        <button :disabled="authorizing" class="btn btn-secondary" @click="showAuthorize = false">取消</button>
+        <button :disabled="authorizing || authorizeLoading || !!authorizeLoadError" class="btn btn-primary" @click="doAuthorize">{{ authorizing ? '保存中…' : '保存授权' }}</button>
       </template>
     </Modal>
   </div>

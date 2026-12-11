@@ -110,12 +110,13 @@ CREATE TABLE IF NOT EXISTS calls
     reason text NOT NULL DEFAULT '',
     location text NOT NULL DEFAULT '办公室',
     teacher_name text NOT NULL DEFAULT '', -- 冗余快照,教师改名/删除后不变
-    status call_status NOT NULL DEFAULT 'pending',
+    dismiss_delay_sec integer NOT NULL DEFAULT 3 CHECK (dismiss_delay_sec BETWEEN 0 AND 300),
+    status call_status NOT NULL DEFAULT 'queued',
     created_at timestamptz NOT NULL DEFAULT now
 (
 ),
-    pending_expire_at timestamptz, -- 8 秒反悔期到期时间,重启恢复用
-    pushed_at timestamptz, -- 反悔期结束入队时间
+    pending_expire_at timestamptz, -- 旧版待处理记录字段,迁移后不再使用
+    pushed_at timestamptz, -- 入队时间
     played_at timestamptz,
     cancelled_at timestamptz
     );
@@ -130,8 +131,21 @@ ALTER TABLE calls ADD COLUMN IF NOT EXISTS playback_id text;
 ALTER TABLE calls ADD COLUMN IF NOT EXISTS playback_started_at timestamptz;
 ALTER TABLE calls ADD COLUMN IF NOT EXISTS playback_heartbeat_at timestamptz;
 ALTER TABLE calls ADD COLUMN IF NOT EXISTS expired_at timestamptz;
+ALTER TABLE calls ADD COLUMN IF NOT EXISTS dismiss_delay_sec integer NOT NULL DEFAULT 3;
+UPDATE calls SET status = 'queued', pending_expire_at = NULL, pushed_at = COALESCE(pushed_at, created_at)
+WHERE status = 'pending';
+UPDATE calls SET status = 'queued', playback_id = NULL,
+    playback_started_at = NULL, playback_heartbeat_at = NULL
+WHERE status = 'playing' AND playback_heartbeat_at IS NULL AND playback_started_at IS NULL;
+DO $$ BEGIN
+    ALTER TABLE calls ADD CONSTRAINT calls_dismiss_delay_sec_check
+        CHECK (dismiss_delay_sec BETWEEN 0 AND 300);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 ALTER TABLE calls
     ALTER COLUMN student_name SET DEFAULT '';
+ALTER TABLE calls
+    ALTER COLUMN status SET DEFAULT 'queued';
 DO
 $$
 BEGIN

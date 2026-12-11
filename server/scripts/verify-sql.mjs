@@ -80,8 +80,8 @@ await step('新呼叫立即入队', async () => {
 });
 await step('listQueue', () => calls.listQueue(CLASSID));
 await step('listQueued', () => calls.listQueued(CLASSID));
-await step('markPlaying', () => calls.markPlaying(callId, CLASSID));
-await step('markPlayed', () => calls.markPlayed(callId, CLASSID));
+await step('playing 回执', () => calls.reportPlayback(callId, CLASSID, 'playing', 'verify-attempt', 0));
+await step('played 回执', () => calls.reportPlayback(callId, CLASSID, 'played', 'verify-attempt', 0));
 
 // 覆盖 IN 展开(原来是 = ANY($n::call_status[]))
 await step('listCalls(status 数组)', () => calls.listCalls({
@@ -103,8 +103,6 @@ await step('历史呼叫立即重新入队', async () => {
     assert.equal(requeued.status, 'queued');
     assert.ok(requeued.pushed_at);
 });
-await step('recoverLegacyPending(按教室)', () => calls.recoverLegacyPending(CLASSID));
-await step('recoverLegacyPending(全部)', () => calls.recoverLegacyPending());
 await step('resetPlayingOnConnect', () => calls.resetPlayingOnConnect(CLASSID));
 
 // 撤销:覆盖 cancelled_at 与 listCancelledSince 的时间下界

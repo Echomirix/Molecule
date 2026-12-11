@@ -15,6 +15,7 @@ function rowToCall(r: any): CallRow {
         reason: r.reason,
         location: r.location,
         teacher_name: r.teacher_name,
+        dismiss_delay_sec: Number(r.dismiss_delay_sec ?? 3),
         status: r.status,
         playback_revision: Number(r.playback_revision ?? 0),
         playback_id: r.playback_id ?? null,
@@ -37,7 +38,7 @@ export function startOfBusinessDay(now = new Date()): Date {
 export async function expireOldCalls(now = new Date()): Promise<number> {
     const {rows} = await pool.query(
         `UPDATE calls SET status = 'expired', expired_at = $2
-         WHERE status IN ('pending', 'queued', 'playing') AND created_at < $1
+         WHERE status IN ('queued', 'playing') AND created_at < $1
          RETURNING *`, [startOfBusinessDay(now), now],
     );
     const classrooms = new Set<string>();
@@ -60,14 +61,15 @@ export async function createCall(params: {
     content: string;
     reason: string;
     location: string;
+    dismissDelaySec?: number;
 }): Promise<CallRow> {
     const {rows} = await pool.query(
-        `INSERT INTO calls (classid, teacher_id, kind, student_name, content, reason, location, teacher_name, status,
+        `INSERT INTO calls (classid, teacher_id, kind, student_name, content, reason, location, teacher_name, dismiss_delay_sec, status,
                             pushed_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'queued', $9) RETURNING *`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'queued', $10) RETURNING *`,
         [
             params.classid, params.teacherId, params.kind, params.studentName, params.content,
-            params.reason, params.location, params.teacherName, new Date(),
+            params.reason, params.location, params.teacherName, params.dismissDelaySec ?? 3, new Date(),
         ],
     );
     const call = rowToCall(rows[0]);
@@ -75,28 +77,6 @@ export async function createCall(params: {
     broadcastCallCreated(call);
     broadcastQueueUpdated(call.classid);
     return call;
-}
-
-/** 升级兼容旧版待处理呼叫。常驻服务启动时恢复全部，轮询时只恢复当前教室。 */
-export async function recoverLegacyPending(classid?: string): Promise<void> {
-    const params = classid === undefined ? [new Date(), startOfBusinessDay()] : [new Date(), startOfBusinessDay(), classid];
-    const scope = classid === undefined ? '' : ' AND classid = $3';
-    const {rows} = await pool.query(
-        `UPDATE calls
-         SET status = 'queued',
-             pushed_at = $1,
-             pending_expire_at = NULL
-         WHERE status = 'pending' AND created_at >= $2${scope} RETURNING *`,
-        params,
-    );
-
-    const classrooms = new Set<string>();
-    for (const row of rows) {
-        const call = rowToCall(row);
-        broadcastCallCreated(call);
-        classrooms.add(call.classid);
-    }
-    for (const id of classrooms) broadcastQueueUpdated(id);
 }
 
 /**
@@ -138,7 +118,7 @@ export async function cancelCall(params: {
              cancelled_at = $2
          WHERE id = $1
            AND teacher_id = $3
-           AND status IN ('pending', 'queued', 'playing') AND created_at >= $4 RETURNING *`,
+           AND status IN ('queued', 'playing') AND created_at >= $4 RETURNING *`,
         [params.callId, new Date(), params.teacherId, startOfBusinessDay()],
     );
     if (updated.length === 0) throw new HttpError(409, '该呼叫已播报完成或已撤销');
@@ -162,7 +142,6 @@ export async function requeueCall(callId: string): Promise<CallRow> {
     const {rows} = await pool.query(
         `UPDATE calls
          SET status = 'queued',
-             pending_expire_at = NULL,
              pushed_at         = $2,
              played_at         = NULL,
              cancelled_at      = NULL,
@@ -229,13 +208,13 @@ export async function listCalls(params: {
     };
 }
 
-/** 队列页专用:未播(pending+queued+playing)按入队顺序 */
+/** 队列页专用:未播(queued+playing)按入队顺序 */
 export async function listQueue(classid: string): Promise<CallRow[]> {
     const {rows} = await pool.query(
         `SELECT *
          FROM calls
          WHERE classid = $1
-           AND status IN ('pending', 'queued', 'playing') AND created_at >= $2
+           AND status IN ('queued', 'playing') AND created_at >= $2
          ORDER BY created_at ASC, id ASC`,
         [classid, startOfBusinessDay()],
     );
@@ -259,36 +238,35 @@ export type PlaybackEvent = 'playing' | 'played' | 'heartbeat' | 'interrupted';
 
 /** 原子状态转移使重复回执、撤销及重播后的旧回执不会覆盖新状态。 */
 export async function reportPlayback(callId: string, classid: string, event: PlaybackEvent,
-                                     playbackId: string | null = null, revision: number | null = null): Promise<{accepted: boolean; status?: string}> {
+                                     playbackId: string, revision: number): Promise<{accepted: boolean; status?: string}> {
     const now = new Date();
-    const identity = `(playback_id = $4 OR (CAST($4 AS TEXT) IS NULL AND playback_id IS NULL))`;
-    const revisionGuard = `(CAST($5 AS INTEGER) IS NULL OR playback_revision = $5)`;
+    const identity = 'playback_id = $4';
     let sql: string;
     if (event === 'playing') {
         sql = `UPDATE calls SET status = 'playing', playback_id = $4,
                playback_started_at = CASE WHEN status = 'playing' THEN playback_started_at ELSE $3 END,
                playback_heartbeat_at = $3
-               WHERE id = $1 AND classid = $2 AND created_at >= $6 AND ${revisionGuard}
+               WHERE id = $1 AND classid = $2 AND created_at >= $6 AND playback_revision = $5
                AND (status = 'queued' OR (status = 'playing' AND ${identity}))
                RETURNING status`;
     } else if (event === 'played') {
-        // queued 可接受丢失 playing 回执，或超时回队后同一次播放的迟到完成。
+        // 超时回队后仍可确认同一次播放的迟到完成，必须匹配尝试 ID 与修订号。
         sql = `UPDATE calls SET status = 'played', played_at = $3
-               WHERE id = $1 AND classid = $2 AND created_at >= $6 AND ${revisionGuard}
+               WHERE id = $1 AND classid = $2 AND created_at >= $6 AND playback_revision = $5
                AND status IN ('queued', 'playing') AND ${identity}
                RETURNING status`;
     } else if (event === 'heartbeat') {
         sql = `UPDATE calls SET playback_heartbeat_at = $3
-               WHERE id = $1 AND classid = $2 AND created_at >= $6 AND ${revisionGuard}
+               WHERE id = $1 AND classid = $2 AND created_at >= $6 AND playback_revision = $5
                AND status = 'playing' AND ${identity}
                RETURNING status`;
     } else {
         sql = `UPDATE calls SET status = 'queued', playback_id = NULL,
                playback_started_at = NULL, playback_heartbeat_at = NULL
                WHERE id = $1 AND classid = $2 AND created_at >= $5
-               AND (CAST($4 AS INTEGER) IS NULL OR playback_revision = $4)
+               AND playback_revision = $4
                AND status = 'playing'
-               AND (playback_id = $3 OR (CAST($3 AS TEXT) IS NULL AND playback_id IS NULL))
+               AND playback_id = $3
                RETURNING status`;
     }
     const params = event === 'interrupted'
@@ -306,17 +284,8 @@ export async function reportPlayback(callId: string, classid: string, event: Pla
     );
     const row = current[0];
     if (!row) return {accepted: false};
-    const same = (revision === null || Number(row.playback_revision) === revision) && row.playback_id === playbackId;
+    const same = Number(row.playback_revision) === revision && row.playback_id === playbackId;
     return {accepted: event === 'played' && row.status === 'played' && same, status: row.status};
-}
-
-/** 兼容旧版 WebSocket 客户端。 */
-export async function markPlaying(callId: string, classid: string): Promise<void> {
-    await reportPlayback(callId, classid, 'playing');
-}
-
-export async function markPlayed(callId: string, classid: string): Promise<void> {
-    await reportPlayback(callId, classid, 'played');
 }
 
 /** 重连只恢复已过期租约；有效播放由原连接或播放器继续完成。 */
@@ -324,7 +293,7 @@ export async function resetPlayingOnConnect(classid: string): Promise<void> {
     await recoverPlayingTimeout(classid);
 }
 
-/** 30 秒无播放心跳时回队；旧数据缺少时间戳时安全恢复。 */
+/** 30 秒无播放心跳时回队。无时间戳的旧记录由数据库迁移恢复。 */
 export async function recoverPlayingTimeout(classid?: string): Promise<number> {
     const scope = classid === undefined ? '' : ' AND classid = $2';
     const cutoffParam = classid === undefined ? '$2' : '$3';
@@ -334,8 +303,7 @@ export async function recoverPlayingTimeout(classid?: string): Promise<number> {
     const {rows} = await pool.query(
         `UPDATE calls SET status = 'queued'
          WHERE status = 'playing' AND created_at >= ${cutoffParam}${scope}
-           AND (COALESCE(playback_heartbeat_at, playback_started_at) < $1
-                OR (playback_heartbeat_at IS NULL AND playback_started_at IS NULL))
+           AND COALESCE(playback_heartbeat_at, playback_started_at) < $1
          RETURNING *`, params,
     );
     const classrooms = new Set<string>();

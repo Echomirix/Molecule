@@ -119,7 +119,7 @@ test('队列撤销在刷新结果返回前保持锁定', async () => {
   const refreshing = deferred();
   const refreshSignal = new Promise(resolve => { refreshStarted = resolve; });
   const classroom = {value: {classid: 'room-1'}};
-  const c = {id: 'call-1', teacher_id: 'teacher-1'};
+  const c = {id: 'call-1', playback_revision: 0, teacher_id: 'teacher-1'};
   const controller = controllerFromPage('../src/pages/QueuePage.vue', {
     onBeforeUnmount: () => {}, onMounted: () => {}, ref: value => ({value}), watch: () => {},
     api: (url, options = {}) => {
@@ -145,7 +145,7 @@ test('队列撤销在刷新结果返回前保持锁定', async () => {
 
 test('撤销成功但队列刷新失败时，已撤销条目仍从列表移除', async () => {
   const classroom = {value: {classid: 'room-1'}};
-  const c = {id: 'call-2', teacher_id: 'teacher-1'};
+  const c = {id: 'call-2', playback_revision: 0, teacher_id: 'teacher-1'};
   let queueLoads = 0;
   const controller = controllerFromPage('../src/pages/QueuePage.vue', {
     onBeforeUnmount: () => {}, onMounted: () => {}, ref: value => ({value}), watch: () => {},
@@ -230,17 +230,21 @@ test('历史重复播报慢请求期间只发送一次，失败后恢复重试',
 test('呼叫确认慢请求期间只发送一次，失败后恢复重试', async () => {
   let posts = 0;
   let pending;
+  const bodies = [];
   const classroom = {value: {classid: 'room-1'}};
   const controller = controllerFromPage('../src/pages/CallPage.vue', {
     computed: fn => ({get value() { return fn(); }}), onMounted: () => {}, ref: value => ({value}), watch: () => {},
-    api: (url, options = {}) => { posts++; pending = deferred(); return pending.promise; },
+    api: (url, options = {}) => { posts++; bodies.push(options.body); pending = deferred(); return pending.promise; },
     currentClassroom: classroom, setCurrentClassid: () => {}, store: {teacher: {teacher_name: '老师', classrooms: []}},
     toast: () => {}, Modal: {}, PickerField: {},
-  }, '{doCall, submitting}');
+  }, '{doCall, submitting, mode, studentName, noticeContent, dismissDelaySec}');
+  controller.studentName.value = '小明';
+  controller.noticeContent.value = '请课间到办公室';
   const first = controller.doCall();
   await controller.doCall();
   assert.equal(posts, 1);
   assert.equal(controller.submitting.value, true);
+  assert.equal(bodies[0].dismiss_delay_sec, 3, '默认停留时间一并提交');
   pending.reject(new Error('网络暂时不可用'));
   await first;
   assert.equal(controller.submitting.value, false);
@@ -249,4 +253,50 @@ test('呼叫确认慢请求期间只发送一次，失败后恢复重试', async
   pending.resolve({classroom_online: true});
   await retry;
   assert.equal(controller.submitting.value, false);
+});
+
+test('呼叫和通知都发送播完后停留秒数，支持 0 和 300 秒边界', async () => {
+  const bodies = [];
+  const controller = controllerFromPage('../src/pages/CallPage.vue', {
+    computed: fn => ({get value() { return fn(); }}), onMounted: () => {}, ref: value => ({value}), watch: () => {},
+    api: async (_url, options = {}) => { bodies.push(options.body); return {classroom_online: true}; },
+    currentClassroom: {value: {classid: 'room-1'}}, setCurrentClassid: () => {},
+    store: {teacher: {teacher_name: '老师', classrooms: []}}, toast: () => {}, Modal: {}, PickerField: {},
+  }, '{doCall, mode, studentName, noticeContent, dismissDelaySec}');
+
+  for (const mode of ['call', 'notice']) {
+    controller.mode.value = mode;
+    controller.dismissDelaySec.value = 0;
+    await controller.doCall();
+    controller.dismissDelaySec.value = 300;
+    await controller.doCall();
+  }
+  assert.deepEqual(bodies.map(body => body.dismiss_delay_sec), [0, 300, 0, 300]);
+  assert.deepEqual(bodies.map(body => body.kind), ['call', 'call', 'notice', 'notice']);
+});
+
+test('停留时间超出范围、含小数或为空时拒绝发送', async () => {
+  let posts = 0;
+  const messages = [];
+  const controller = controllerFromPage('../src/pages/CallPage.vue', {
+    computed: fn => ({get value() { return fn(); }}), onMounted: () => {}, ref: value => ({value}), watch: () => {},
+    api: async () => { posts++; return {classroom_online: true}; },
+    currentClassroom: {value: {classid: 'room-1'}}, setCurrentClassid: () => {},
+    store: {teacher: {teacher_name: '老师', classrooms: []}}, toast: (message) => messages.push(message), Modal: {}, PickerField: {},
+  }, '{doCall, dismissDelaySec}');
+
+  for (const value of [-1, 301, 1.5, Number.NaN, '']) {
+    controller.dismissDelaySec.value = value;
+    await controller.doCall();
+  }
+  assert.equal(posts, 0);
+  assert.equal(messages.length, 5);
+});
+
+test('停留时间控件提交期间禁用，确认窗展示当前值和范围说明', () => {
+  const component = readFileSync(new URL('../src/pages/CallPage.vue', import.meta.url), 'utf8');
+  assert.match(component, /v-model\.number="dismissDelaySec"/);
+  assert.match(component, /:disabled="submitting"\s+class="field dismiss-delay-input"\s+max="300"\s+min="0"\s+step="1"/);
+  assert.equal((component.match(/<span>\{\{ dismissDelaySec \}\} 秒<\/span>/g) ?? []).length, 2);
+  assert.match(component, /播完所有语音遍数和间隔/);
 });

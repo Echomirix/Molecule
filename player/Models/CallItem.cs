@@ -23,7 +23,11 @@ public class CallItem
     public string TeacherName { get; set; } = "";
     public string Status { get; set; } = "queued"; // pending|queued|playing|played|cancelled|expired
     public int PlaybackRevision { get; set; }
+    /// <summary>全部语音播完后幕布继续停留的秒数(0–300)。</summary>
+    public int DismissDelaySeconds { get; set; } = 3;
     public string? CreatedAt { get; set; }
+
+    public int DismissDelaySecondsSafe => Math.Clamp(DismissDelaySeconds, 0, 300);
 
     /// <summary>北京时间自然日结束后，本地禁止再播；旧数据没有有效时间时交由服务端判定。</summary>
     public bool IsExpired(DateTimeOffset utcNow)
@@ -69,6 +73,9 @@ public class CallItem
                 TeacherName = el.TryGetProperty("teacher_name", out var tn) ? tn.GetString() ?? "" : "",
                 Status = el.TryGetProperty("status", out var st) ? st.GetString() ?? "queued" : "queued",
                 PlaybackRevision = el.TryGetProperty("playback_revision", out var rev) && rev.TryGetInt32(out var revision) ? revision : 0,
+                DismissDelaySeconds = el.TryGetProperty("dismiss_delay_sec", out var delay) && delay.TryGetInt32(out var seconds)
+                    ? Math.Clamp(seconds, 0, 300)
+                    : 3,
                 CreatedAt = el.TryGetProperty("created_at", out var ca) ? ca.ToString() : null,
             };
         }

@@ -19,10 +19,13 @@ internal static class StateMachineChecks
         await MidnightClearsIdleQueue();
         await MidnightInterruptsPlayback();
         await MidnightDuringSynthesisPreventsPlayback();
+        await PlaybackCompletionWaitsForUiAndDismissDelay();
+        await UiCancellationRetriesWithoutExternalEvents();
+        await PlaybackRequestWaitsForAudioAndDismissDelay();
         await MidnightStopsPlayingAcknowledgementRetry();
         await MidnightTimerUsesCapturedContext();
         await PostedMidnightCallbackDoesNothingAfterDispose();
-        Console.WriteLine("PlayerStateMachine regression checks passed (14 cases)");
+        Console.WriteLine("PlayerStateMachine regression checks passed (17 cases)");
     }
 
     private static async Task RejectedAcknowledgementDoesNotPlay()
@@ -149,7 +152,12 @@ internal static class StateMachineChecks
         var ipc = ReadyForBreak();
         using var machine = Create(channel, ipc);
         var revisionsPlayed = new List<int>();
-        machine.OnNowPlayingChanged += request => { if (request != null) revisionsPlayed.Add(request.Call.PlaybackRevision); };
+        machine.OnNowPlayingChanged += request =>
+        {
+            if (request == null) return;
+            revisionsPlayed.Add(request.Call.PlaybackRevision);
+            request.Complete();
+        };
         var call = NewCall("revision");
         channel.PublishCall(call);
         ipc.SetState(TimeState.Breaking);
@@ -266,6 +274,108 @@ internal static class StateMachineChecks
         await Eventually(() => channel.Reports.Any(r => r.Event == "interrupted"));
         Check(playbackCount == 0, "TTS finishing after midnight must not start playback");
         Check(!channel.Reports.Any(r => r.Event == "played"), "TTS expiry must not report played");
+    }
+
+    private static async Task PlaybackCompletionWaitsForUiAndDismissDelay()
+    {
+        var channel = new PlayerChannel();
+        var ipc = ReadyForBreak();
+        using var machine = Create(channel, ipc);
+        var shown = Signal();
+        var playbackCount = 0;
+        PlaybackRequest? request = null;
+        machine.OnNowPlayingChanged += value =>
+        {
+            if (value == null) return;
+            playbackCount++;
+            request = value;
+            shown.TrySetResult();
+        };
+        var call = NewCall("actual-playback-duration");
+        call.DismissDelaySeconds = 3;
+        channel.PublishCall(call);
+        ipc.SetState(TimeState.Breaking);
+        await shown.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var nextCall = NewCall("must-wait-for-current-playback");
+        channel.PublishCall(nextCall);
+        await Task.Yield();
+        Check(!channel.Reports.Any(report => report.Event == "played"),
+            "playback remains active until the UI reports actual audio completion");
+        Check(playbackCount == 1, "the next call cannot start while the UI completion signal is pending");
+
+        request!.Complete();
+        await Eventually(() => channel.Reports.Any(report => report.Event == "played"));
+        Check(request.Completion.IsCompletedSuccessfully, "the UI completion signal is observed before the played receipt");
+    }
+
+    private static async Task UiCancellationRetriesWithoutExternalEvents()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 3, 10, 0, 0, TimeSpan.FromHours(8)));
+        var channel = new PlayerChannel();
+        var ipc = ReadyForBreak();
+        using var machine = Create(channel, ipc, timeProvider: clock);
+        var firstShown = Signal();
+        var retryShown = Signal();
+        var requests = 0;
+        PlaybackRequest? activeRequest = null;
+        machine.OnNowPlayingChanged += request =>
+        {
+            if (request == null) return;
+            if (Interlocked.Increment(ref requests) == 1)
+            {
+                activeRequest = request;
+                firstShown.TrySetResult();
+            }
+            else retryShown.TrySetResult();
+        };
+        channel.PublishCall(NewCall("ui-close-retry"));
+        ipc.SetState(TimeState.Breaking);
+        await firstShown.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        // 模拟窗口被关闭：取消 UI completion，但不改变 ClassIsland/队列状态。
+        activeRequest!.Cancel();
+        await Eventually(() => clock.HasTimerDueWithin(TimeSpan.FromSeconds(5)));
+        clock.Advance(TimeSpan.FromSeconds(5));
+        await retryShown.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Check(requests == 2, "a UI cancellation retries the queued call after five seconds without another event");
+        Check(!channel.Reports.Any(report => report.Event == "played"), "cancelling the old UI request never reports played");
+    }
+
+    private static async Task PlaybackRequestWaitsForAudioAndDismissDelay()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 3, 10, 0, 0, TimeSpan.FromHours(8)));
+        var request = new PlaybackRequest { Call = NewCall("audio-timeline"), DisplaySeconds = 8 };
+        request.Call.DismissDelaySeconds = 3;
+        var audio = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var waiting = request.WaitUntilCanDismissAsync(audio.Task, CancellationToken.None, clock);
+        Check(!waiting.IsCompleted, "the dismissal timeline waits for every audio pass to finish");
+        audio.SetResult(true);
+        await Eventually(() => clock.HasTimerDueWithin(TimeSpan.FromSeconds(3)));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        Check(!waiting.IsCompleted, "three-second dwell is not shortened");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await waiting.WaitAsync(TimeSpan.FromSeconds(2));
+
+        request.Call.DismissDelaySeconds = 0;
+        var immediate = request.WaitUntilCanDismissAsync(Task.FromResult(true), CancellationToken.None, clock);
+        await immediate.WaitAsync(TimeSpan.FromSeconds(2));
+
+        request.Call.DismissDelaySeconds = 999;
+        var capped = request.WaitUntilCanDismissAsync(Task.FromResult(true), CancellationToken.None, clock);
+        await Eventually(() => clock.HasTimerDueWithin(TimeSpan.FromSeconds(300)));
+        clock.Advance(TimeSpan.FromSeconds(299));
+        Check(!capped.IsCompleted, "maximum dwell is clamped to 300 seconds");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await capped.WaitAsync(TimeSpan.FromSeconds(2));
+
+        request.Call.DismissDelaySeconds = 0;
+        var noAudio = request.WaitUntilCanDismissAsync(Task.FromResult(false), CancellationToken.None, clock);
+        await Eventually(() => clock.HasTimerDueWithin(TimeSpan.FromSeconds(8)));
+        clock.Advance(TimeSpan.FromSeconds(7));
+        Check(!noAudio.IsCompleted, "failed or absent audio retains the eight-second reading minimum");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await noAudio.WaitAsync(TimeSpan.FromSeconds(2));
     }
 
     private static async Task MidnightStopsPlayingAcknowledgementRetry()
@@ -422,6 +532,9 @@ internal sealed class ManualTimeProvider(DateTimeOffset now) : TimeProvider
 {
     private DateTimeOffset _now = now.ToUniversalTime();
     private readonly List<ManualTimer> _timers = [];
+
+    public bool HasTimerDueWithin(TimeSpan duration)
+        => _timers.Any(timer => timer.Due is { } due && due > _now && due <= _now + duration);
 
     public override DateTimeOffset GetUtcNow() => _now;
 

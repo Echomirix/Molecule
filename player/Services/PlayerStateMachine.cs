@@ -1,5 +1,4 @@
 using ClassIsland.Shared.Enums;
-using NAudio.Wave;
 using Molecule.Player.Models;
 
 namespace Molecule.Player.Services;
@@ -433,16 +432,28 @@ public class PlayerStateMachine : IDisposable
                     StopPlaying(false);
                     token.ThrowIfCancellationRequested();
                 }
-                var displaySeconds = EstimateDisplaySeconds(audioPath);
-
-                OnNowPlayingChanged?.Invoke(new PlaybackRequest
+                var request = new PlaybackRequest
                 {
                     Call = call,
                     AudioPath = audioPath,
-                    DisplaySeconds = displaySeconds
-                });
+                    DisplaySeconds = 8.0
+                };
+                OnNowPlayingChanged?.Invoke(request);
 
-                await Task.Delay(TimeSpan.FromSeconds(displaySeconds), _timeProvider, token);
+                // 播放时长由 UI 按实际音频结束及教师设置的停留时间决定。
+                // 上课/撤销/跨天会取消 play-loop token；绝不把中断当作已播完。
+                try
+                {
+                    await request.Completion.WaitAsync(token);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    // UI 窗口自身被关闭时也要回队，避免本地认为仍在播放。
+                    StopPlaying(requeue: true);
+                    _ = RetryPlaybackAsync();
+                    token.ThrowIfCancellationRequested();
+                    throw;
+                }
                 if (call.IsExpired(_timeProvider.GetUtcNow()))
                 {
                     StopPlaying(false);
@@ -529,30 +540,6 @@ public class PlayerStateMachine : IDisposable
                 if (!result.Accepted && _playbackId == playbackId && !_completed.Contains(Key(call))) { StopPlaying(true); return; }
             }
             catch (Exception) when (!token.IsCancellationRequested) { /* 下个周期重试 */ }
-        }
-    }
-
-    private double EstimateDisplaySeconds(string? path)
-    {
-        if (path == null) return 8.0;
-
-        var repeat = _settings.RepeatCountSafe;
-        var total = EstimateAudioSeconds(path) * repeat + _settings.RepeatIntervalSafe * (repeat - 1);
-        return Math.Max(8.0, total + 1.0);
-    }
-
-    private static double EstimateAudioSeconds(string path)
-    {
-        try
-        {
-            using WaveStream reader = path.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)
-                ? new MediaFoundationReader(path)
-                : new WaveFileReader(path);
-            return reader.TotalTime.TotalSeconds;
-        }
-        catch
-        {
-            return 8.0;
         }
     }
 

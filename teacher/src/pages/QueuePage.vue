@@ -17,7 +17,7 @@ interface Call {
   teacher_name: string;
   teacher_id: string | null;
   status: string;
-  playback_revision?: number;
+  playback_revision: number;
   created_at: string;
 }
 
@@ -43,7 +43,7 @@ async function load(silent = false) {
     if (cid !== currentClassroom.value?.classid) return;
     items.value = r.items.filter(item => {
       const cancelledRevision = cancelledRevisions.value.get(item.id);
-      return cancelledRevision === undefined || (item.playback_revision ?? 0) > cancelledRevision;
+      return cancelledRevision === undefined || item.playback_revision > cancelledRevision;
     });
     playbackStatus.value = status;
   } catch (e: any) {
@@ -58,7 +58,7 @@ function isMine(c: Call): boolean {
 }
 
 async function cancel(c: Call) {
-  const revision = c.playback_revision ?? 0;
+  const revision = c.playback_revision;
   const cancelledRevision = cancelledRevisions.value.get(c.id);
   if (cancelledRevision !== undefined && revision <= cancelledRevision) return;
   if (cancelling.value.has(c.id)) return;

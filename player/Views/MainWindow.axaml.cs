@@ -553,7 +553,15 @@ public partial class MainWindow : Window
             }
             else
             {
-                if (_playerWindow == null) _playerWindow = new FullscreenPlayer();
+                if (_playerWindow == null)
+                {
+                    var player = new FullscreenPlayer();
+                    player.Closed += (_, _) =>
+                    {
+                        if (ReferenceEquals(_playerWindow, player)) _playerWindow = null;
+                    };
+                    _playerWindow = player;
+                }
                 _playerWindow.Play(req);
             }
         });

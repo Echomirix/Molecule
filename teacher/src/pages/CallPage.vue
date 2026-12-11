@@ -15,6 +15,7 @@ const studentName = ref('');
 const reason = ref('无');
 const location = ref('办公室');
 const noticeContent = ref('');
+const dismissDelaySec = ref(3);
 const students = ref<string[]>([]);
 const reasonPresets = ref<string[]>([]);
 const locationPresets = ref<string[]>([]);
@@ -59,6 +60,10 @@ watch(() => classroom.value?.classid, loadPresets);
 
 function openConfirm() {
   if (submitting.value) return;
+  if (!isDismissDelayValid()) {
+    toast('播完后停留时间须为 0–300 秒的整数', 'error');
+    return;
+  }
   if (!classroom.value) {
     toast('尚未授权教室,请联系电教管理员', 'error');
     return;
@@ -77,19 +82,24 @@ function openConfirm() {
 
 async function doCall() {
   if (submitting.value) return;
+  if (!isDismissDelayValid()) {
+    toast('播完后停留时间须为 0–300 秒的整数', 'error');
+    return;
+  }
   submitting.value = true;
   const isNotice = mode.value === 'notice';
   const what = isNotice ? '通知' : '呼叫';
   try {
     const cid = classroom.value!.classid;
     const body = isNotice
-        ? {classid: cid, kind: 'notice', content: noticeContent.value.trim()}
+        ? {classid: cid, kind: 'notice', content: noticeContent.value.trim(), dismiss_delay_sec: dismissDelaySec.value}
         : {
           classid: cid,
           kind: 'call',
           student_name: studentName.value.trim(),
           reason: reason.value === '无' ? '' : reason.value,
           location: location.value,
+          dismiss_delay_sec: dismissDelaySec.value,
         };
     const res = await api<{ classroom_online: boolean }>('/api/calls', {
       method: 'POST',
@@ -105,6 +115,10 @@ async function doCall() {
   } finally {
     submitting.value = false;
   }
+}
+
+function isDismissDelayValid(): boolean {
+  return Number.isInteger(dismissDelaySec.value) && dismissDelaySec.value >= 0 && dismissDelaySec.value <= 300;
 }
 </script>
 
@@ -182,6 +196,24 @@ async function doCall() {
       </div>
     </div>
 
+    <div class="section-label">播报画面</div>
+    <div class="group form-group">
+      <div class="form-row">
+        <label class="form-label" for="dismiss-delay">语音播完后停留（秒）</label>
+        <input
+            id="dismiss-delay"
+            v-model.number="dismissDelaySec"
+            :disabled="submitting"
+            class="field dismiss-delay-input"
+            max="300"
+            min="0"
+            step="1"
+            type="number"
+        />
+        <div class="caption" style="margin-top: 8px">等待教室播报端播完所有语音遍数和间隔，再按此时间收起画面。0 秒表示播完立即收起；最短总时长由语音决定。</div>
+      </div>
+    </div>
+
     <div class="call-btn-wrap">
       <button :disabled="submitting || !hasClassroom" class="btn btn-primary call-btn" @click="openConfirm">
         <i :class="mode === 'call' ? 'fa-solid fa-bullhorn' : 'fa-solid fa-paper-plane'"/>
@@ -210,6 +242,10 @@ async function doCall() {
               <span class="confirm-label">老师</span>
               <span>{{ store.teacher?.teacher_name }}</span>
             </div>
+            <div class="confirm-row">
+              <span class="confirm-label">播完后停留</span>
+              <span>{{ dismissDelaySec }} 秒</span>
+            </div>
           </div>
         </template>
         <template v-else>
@@ -221,6 +257,10 @@ async function doCall() {
             <div class="confirm-row">
               <span class="confirm-label">发送者</span>
               <span>{{ store.teacher?.teacher_name }}</span>
+            </div>
+            <div class="confirm-row">
+              <span class="confirm-label">播完后停留</span>
+              <span>{{ dismissDelaySec }} 秒</span>
             </div>
           </div>
         </template>
@@ -258,6 +298,10 @@ async function doCall() {
   font-size: 13px;
   color: var(--text-tertiary);
   margin-bottom: 8px;
+}
+
+.dismiss-delay-input {
+  max-width: 140px;
 }
 
 .plain-select {

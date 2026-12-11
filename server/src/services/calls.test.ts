@@ -6,9 +6,8 @@ import {setBroadcaster} from '../broadcast.js';
 import {setDbDriver} from '../db.js';
 import {D1Driver} from '../db/d1.js';
 import {createApp} from '../app.js';
-import {playerRouter} from '../routes/player.js';
 import {getClassroomStatus, listClassrooms} from './classrooms.js';
-import {cancelCall, createCall, expireOldCalls, listQueued, markPlayed, requeueCall, reportPlayback, recoverPlayingTimeout, resetPlayingOnConnect, startOfBusinessDay} from './calls.js';
+import {cancelCall, createCall, expireOldCalls, listQueued, requeueCall, reportPlayback, recoverPlayingTimeout, resetPlayingOnConnect, startOfBusinessDay} from './calls.js';
 
 const classid = '11111111-2222-3333-4444-555555555555';
 const teacherId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
@@ -26,6 +25,7 @@ function setup(t: TestContext) {
     db.exec(readFileSync(new URL('../../migrations/0001_init.sql', import.meta.url), 'utf8'));
     db.exec(readFileSync(new URL('../../migrations/0002_playback_lease.sql', import.meta.url), 'utf8'));
     db.exec(readFileSync(new URL('../../migrations/0003_daily_expiry.sql', import.meta.url), 'utf8'));
+    db.exec(readFileSync(new URL('../../migrations/0004_call_dismiss_delay.sql', import.meta.url), 'utf8'));
     db.prepare('INSERT INTO classrooms (classid) VALUES (?)').run(classid);
 
     setDbDriver(new D1Driver({
@@ -64,6 +64,30 @@ test('呼叫和通知创建后立即进入待播队列，并广播给播放器',
     assert.deepEqual(events, [`入队:${call.id}`, '刷新队列', `入队:${notice.id}`, '刷新队列']);
 });
 
+test('呼叫 API 默认收起延迟为 3 秒，接受 0..300 整数并拒绝非法值', async (t) => {
+    const {db} = setup(t);
+    db.prepare('INSERT INTO teachers (id, name) VALUES (?, ?)').run(teacherId, '张老师');
+    db.prepare('INSERT INTO teacher_tokens (teacher_id, token) VALUES (?, ?)').run(teacherId, 'test-token');
+    db.prepare('INSERT INTO teacher_classroom (teacher_id, classroom_id) VALUES (?, ?)').run(teacherId, classid);
+    const app = createApp();
+    const post = (extra: Record<string, unknown> = {}) => app.request('/api/calls', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', Authorization: 'Bearer test-token'},
+        body: JSON.stringify({classid, student_name: '学生', ...extra}),
+    });
+    for (const [extra, expected] of [[{}, 3], [{dismiss_delay_sec: 0}, 0], [{dismiss_delay_sec: 300}, 300]] as const) {
+        const response = await post(extra);
+        assert.equal(response.status, 201);
+        const body = await response.json();
+        assert.equal(body.call.dismiss_delay_sec, expected);
+        assert.equal(db.prepare('SELECT dismiss_delay_sec FROM calls WHERE id = ?').get(body.call.id)?.dismiss_delay_sec, expected);
+    }
+    assert.deepEqual((await listQueued(classid)).map((call) => call.dismiss_delay_sec), [3, 0, 300]);
+    for (const invalid of [-1, 301, 1.5, '3', null]) {
+        assert.equal((await post({dismiss_delay_sec: invalid})).status, 400);
+    }
+});
+
 test('久候的 queued 条目从实际 playing 上报开始计时，心跳可续租', async (t) => {
     const {db} = setup(t);
     const call = await createCall(entry);
@@ -77,12 +101,13 @@ test('久候的 queued 条目从实际 playing 上报开始计时，心跳可续
     assert.equal(db.prepare('SELECT status FROM calls WHERE id = ?').get(call.id)?.status, 'playing');
 });
 
-test('旧版 playing 无租约时间可恢复，queued 心跳不能偷建租约', async (t) => {
+test('现代 playing 必须有租约时间，queued 心跳不能偷建租约', async (t) => {
     const {db} = setup(t);
     const call = await createCall(entry);
     assert.equal((await reportPlayback(call.id, classid, 'heartbeat', 'attempt-a', 0)).accepted, false);
-    db.prepare("UPDATE calls SET status = 'playing', pushed_at = ? WHERE id = ?")
-        .run('2099-01-01T00:00:00.000Z', call.id);
+    await reportPlayback(call.id, classid, 'playing', 'attempt-a', 0);
+    db.prepare('UPDATE calls SET playback_started_at = ?, playback_heartbeat_at = ? WHERE id = ?')
+        .run('2000-01-01T00:00:00.000Z', '2000-01-01T00:00:00.000Z', call.id);
     assert.equal(await recoverPlayingTimeout(), 1);
     assert.equal(db.prepare('SELECT status FROM calls WHERE id = ?').get(call.id)?.status, 'queued');
 });
@@ -134,17 +159,6 @@ test('撤销与中断的回执可确认且不会被旧完成上报覆盖', async
     assert.equal(db.prepare('SELECT status FROM calls WHERE id = ?').get(call.id)?.status, 'cancelled');
 });
 
-test('旧版空播放标识与空修订号覆盖所有上报分支', async (t) => {
-    const {db} = setup(t);
-    const call = await createCall(entry);
-    assert.equal((await reportPlayback(call.id, classid, 'playing')).accepted, true);
-    assert.equal((await reportPlayback(call.id, classid, 'heartbeat')).accepted, true);
-    assert.equal((await reportPlayback(call.id, classid, 'interrupted')).accepted, true);
-    assert.equal((await reportPlayback(call.id, classid, 'playing')).accepted, true);
-    assert.equal((await reportPlayback(call.id, classid, 'played')).accepted, true);
-    assert.equal(db.prepare('SELECT status FROM calls WHERE id = ?').get(call.id)?.status, 'played');
-});
-
 test('HTTP 上报返回可确认结果，错误状态快照不会更新教室', async (t) => {
     const {db} = setup(t);
     const app = createApp();
@@ -153,6 +167,17 @@ test('HTTP 上报返回可确认结果，错误状态快照不会更新教室', 
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({classid, call_id: call.id, event, playback_id: playbackId, revision}),
     });
+    assert.equal((await app.request('/api/player/report', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({classid, call_id: call.id, event: 'playing'})})).status, 400);
+    assert.equal((await app.request('/api/player/report', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({classid, call_id: call.id, event: 'playing', playback_id: 'attempt-a'})})).status, 400);
+    for (const payload of [
+        {playback_id: '   ', revision: 0},
+        {playback_id: 'attempt-a', revision: 2147483648},
+    ]) {
+        assert.equal((await app.request('/api/player/report', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({classid, call_id: call.id, event: 'playing', ...payload})})).status, 400);
+    }
     assert.deepEqual(await (await report('playing', 'attempt-a', 0)).json(),
         {ok: true, accepted: true, status: 'playing'});
     await cancelCall({callId: call.id, teacherId});
@@ -183,7 +208,8 @@ test('HTTP 上报返回可确认结果，错误状态快照不会更新教室', 
 test('重播立即入队，并发重播同一条只广播一次', async (t) => {
     const {events} = setup(t);
     const call = await createCall(entry);
-    await markPlayed(call.id, classid);
+    await reportPlayback(call.id, classid, 'playing', 'attempt-a', 0);
+    await reportPlayback(call.id, classid, 'played', 'attempt-a', 0);
     events.length = 0;
 
     const attempts = await Promise.allSettled([requeueCall(call.id), requeueCall(call.id)]);
@@ -206,36 +232,20 @@ test('本人撤销待播呼叫时通知已收到呼叫的播放器', async (t) =
     assert.deepEqual(events, [`撤销:${call.id}`, '刷新队列']);
 });
 
-test('首次轮询立即交付旧版待处理呼叫，且不会重复广播', async (t) => {
-    const {db, events} = setup(t);
-    db.prepare("INSERT INTO calls (classid, status, pending_expire_at) VALUES (?, 'pending', ?)")
-        .run(classid, '2099-01-01T00:00:00.000Z');
-    db.prepare("INSERT INTO calls (classid, status) VALUES (?, 'pending')").run(classid);
-
-    for (let i = 0; i < 2; i++) {
-        const response = await playerRouter.request(`/sync?classid=${classid}`);
-        assert.equal(response.status, 200);
-        const body = await response.json();
-        assert.deepEqual(body.queue.map((call: {status: string}) => call.status), ['queued', 'queued']);
-    }
-    assert.deepEqual(events, ['入队:1', '入队:2', '刷新队列']);
-});
-
 test('跨北京时间午夜后未完成呼叫与通知过期，广播停播且迟到回执无效', async (t) => {
     const {db, events} = setup(t);
     const queued = await createCall(entry);
     const playing = await createCall({...entry, kind: 'notice', content: '通知'});
     await reportPlayback(playing.id, classid, 'playing', 'attempt', 0);
-    const pending = await createCall(entry);
-    db.prepare("UPDATE calls SET status = 'pending' WHERE id = ?").run(pending.id);
+    const third = await createCall(entry);
     const yesterday = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
     db.prepare('UPDATE calls SET created_at = ? WHERE id IN (?, ?, ?)')
-        .run(yesterday, queued.id, playing.id, pending.id);
+        .run(yesterday, queued.id, playing.id, third.id);
     events.length = 0;
     assert.equal(await expireOldCalls(), 3);
     assert.deepEqual(db.prepare('SELECT status FROM calls ORDER BY id').all().map((r) => r.status),
         ['expired', 'expired', 'expired']);
-    assert.deepEqual(events, [`撤销:${queued.id}`, `撤销:${playing.id}`, `撤销:${pending.id}`, '刷新队列']);
+    assert.deepEqual(events, [`撤销:${queued.id}`, `撤销:${playing.id}`, `撤销:${third.id}`, '刷新队列']);
     for (const event of ['playing', 'played', 'heartbeat', 'interrupted'] as const) {
         assert.deepEqual(await reportPlayback(playing.id, classid, event, 'attempt', 0),
             {accepted: false, status: 'expired'});
@@ -285,6 +295,28 @@ test('D1 过期迁移保留播放租约和已删除最高 id 的自增高水位'
     db.prepare('INSERT INTO calls (classid) VALUES (?)').run(classid);
     assert.ok(Number(db.prepare('SELECT MAX(id) AS id FROM calls').get()?.id) > 2);
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM classrooms WHERE classid = '__calls_sequence_migration__'").get()?.count, 0);
+});
+
+test('D1 0004 迁移遗留 pending 和无租约 playing，并保留呼叫时间与修订号', (t) => {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    db.exec('PRAGMA foreign_keys = ON');
+    for (const file of ['0001_init.sql', '0002_playback_lease.sql', '0003_daily_expiry.sql']) {
+        db.exec(readFileSync(new URL(`../../migrations/${file}`, import.meta.url), 'utf8'));
+    }
+    db.prepare('INSERT INTO classrooms (classid) VALUES (?)').run(classid);
+    db.prepare("INSERT INTO calls (classid, status, created_at, pending_expire_at) VALUES (?, 'pending', ?, ?)")
+        .run(classid, '2026-12-10T10:00:00.000Z', '2026-12-10T10:00:08.000Z');
+    db.prepare("INSERT INTO calls (classid, status, created_at, pushed_at) VALUES (?, 'pending', ?, ?)")
+        .run(classid, '2026-12-10T10:01:00.000Z', '2026-12-10T10:01:08.000Z');
+    db.prepare("INSERT INTO calls (classid, status, created_at, playback_revision) VALUES (?, 'playing', ?, 4)")
+        .run(classid, '2026-12-10T10:02:00.000Z');
+    db.exec(readFileSync(new URL('../../migrations/0004_call_dismiss_delay.sql', import.meta.url), 'utf8'));
+    assert.deepEqual(db.prepare('SELECT status, dismiss_delay_sec, created_at, pending_expire_at, pushed_at, playback_revision, playback_started_at, playback_heartbeat_at FROM calls ORDER BY id').all().map((row) => ({...row})), [
+        {status: 'queued', dismiss_delay_sec: 3, created_at: '2026-12-10T10:00:00.000Z', pending_expire_at: null, pushed_at: '2026-12-10T10:00:00.000Z', playback_revision: 0, playback_started_at: null, playback_heartbeat_at: null},
+        {status: 'queued', dismiss_delay_sec: 3, created_at: '2026-12-10T10:01:00.000Z', pending_expire_at: null, pushed_at: '2026-12-10T10:01:08.000Z', playback_revision: 0, playback_started_at: null, playback_heartbeat_at: null},
+        {status: 'queued', dismiss_delay_sec: 3, created_at: '2026-12-10T10:02:00.000Z', pending_expire_at: null, pushed_at: null, playback_revision: 4, playback_started_at: null, playback_heartbeat_at: null},
+    ]);
 });
 
 test('轮询请求在 cron 未运行时触发过期并返回停播 id', async (t) => {

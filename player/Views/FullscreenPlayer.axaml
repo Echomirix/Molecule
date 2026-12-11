@@ -26,7 +26,9 @@
         <SolidColorBrush x:Key="ClockForegroundBrush" Color="#99FFFFFF" />
 
         <!-- 字体大小资源 -->
-        <x:Double x:Key="StudentFontSize">120</x:Double>
+        <x:Double x:Key="HeadlineFontSize">120</x:Double>
+        <x:Double x:Key="ContentWidth">1400</x:Double>
+        <x:Double x:Key="ContentMinHeight">720</x:Double>
         <x:Double x:Key="LocationFontSize">48</x:Double>
         <x:Double x:Key="ReasonFontSize">32</x:Double>
         <x:Double x:Key="TeacherFontSize">30</x:Double>
@@ -44,7 +46,7 @@
                      Fill="{StaticResource RippleFillBrush}"
                      Stroke="{StaticResource RippleStrokeBrush}"
                      StrokeThickness="0"
-                     RenderTransformOrigin="0.5,0.5"
+                     RenderTransformOrigin="50%,50%"
                      Opacity="1">
                 <Ellipse.RenderTransform>
                     <ScaleTransform ScaleX="0" ScaleY="0" />
@@ -57,84 +59,89 @@
 
             <!-- 呼叫模式 -->
             <Viewbox x:Name="CallPanel" Stretch="Uniform">
-                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="24">
-                    <!-- 提示图标 -->
-                    <Border x:Name="CallIconBadge" Width="72" Height="72" CornerRadius="36"
-                            Background="{StaticResource IconBackgroundBrush}"
-                            HorizontalAlignment="Center">
-                        <!-- 固定图标画布，避免 Path 紧包围盒缩放造成可见轮廓偏移。 -->
-                        <Viewbox Width="40" Height="40" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Canvas Width="24" Height="24">
-                                <Path x:Name="CallBellIcon"
-                                      Data="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.9,2 2,2z M18,16v-5c0,-3.07 -1.63,-5.64 -4.5,-6.32v-0.68c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68c-2.87,0.68 -4.5,3.24 -4.5,6.32v5l-2,2v1h16v-1l-2,-2z"
-                                      Fill="{StaticResource WhiteBrush}">
-                                    <Path.RenderTransform><TranslateTransform Y="-0.25" /></Path.RenderTransform>
-                                </Path>
-                            </Canvas>
-                        </Viewbox>
-                    </Border>
+                <Grid Width="{StaticResource ContentWidth}" MinHeight="{StaticResource ContentMinHeight}" Margin="72">
+                    <StackPanel VerticalAlignment="Center" Spacing="24">
+                        <!-- 提示图标 -->
+                        <Border x:Name="CallIconBadge" Width="72" Height="72" CornerRadius="36"
+                                Background="{StaticResource IconBackgroundBrush}"
+                                HorizontalAlignment="Center">
+                            <!-- 固定图标画布，避免 Path 紧包围盒缩放造成可见轮廓偏移。 -->
+                            <Viewbox Width="40" Height="40" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Canvas Width="24" Height="24">
+                                    <Path x:Name="CallBellIcon"
+                                          Data="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.9,2 2,2z M18,16v-5c0,-3.07 -1.63,-5.64 -4.5,-6.32v-0.68c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68c-2.87,0.68 -4.5,3.24 -4.5,6.32v5l-2,2v1h16v-1l-2,-2z"
+                                          Fill="{StaticResource WhiteBrush}">
+                                        <Path.RenderTransform><TranslateTransform Y="-0.25" /></Path.RenderTransform>
+                                    </Path>
+                                </Canvas>
+                            </Viewbox>
+                        </Border>
 
-                    <!-- 学生姓名 -->
-                    <TextBlock x:Name="StudentText" Text=""
-                               FontSize="{StaticResource StudentFontSize}" FontWeight="Bold"
-                               Foreground="{StaticResource WhiteBrush}"
-                               HorizontalAlignment="Center" />
+                        <!-- 学生姓名 -->
+                        <TextBlock x:Name="StudentText" Text=""
+                                   FontSize="{StaticResource HeadlineFontSize}" FontWeight="Bold"
+                                   Foreground="{StaticResource WhiteBrush}"
+                                   TextWrapping="Wrap" TextAlignment="Center"
+                                   HorizontalAlignment="Center" />
 
-                    <!-- 地点 -->
-                    <TextBlock x:Name="LocationText" Text=""
-                               FontSize="{StaticResource LocationFontSize}"
-                               Foreground="{StaticResource LocationForegroundBrush}"
-                               HorizontalAlignment="Center" />
+                        <!-- 地点 -->
+                        <TextBlock x:Name="LocationText" Text=""
+                                   FontSize="{StaticResource LocationFontSize}"
+                                   Foreground="{StaticResource LocationForegroundBrush}"
+                                   TextWrapping="Wrap" TextAlignment="Center"
+                                   HorizontalAlignment="Center" />
 
-                    <!-- 原因 -->
-                    <TextBlock x:Name="ReasonText" Text=""
-                               FontSize="{StaticResource ReasonFontSize}"
-                               Foreground="{StaticResource ReasonForegroundBrush}"
-                               HorizontalAlignment="Center" />
+                        <!-- 原因 -->
+                        <TextBlock x:Name="ReasonText" Text=""
+                                   FontSize="{StaticResource ReasonFontSize}"
+                                   Foreground="{StaticResource ReasonForegroundBrush}"
+                                   TextWrapping="Wrap" TextAlignment="Center"
+                                   HorizontalAlignment="Center" />
 
-                    <!-- 呼叫老师 -->
-                    <TextBlock x:Name="TeacherText" Text=""
-                               FontSize="{StaticResource TeacherFontSize}"
-                               Foreground="{StaticResource TeacherForegroundBrush}"
-                               HorizontalAlignment="Center" />
+                        <!-- 呼叫老师 -->
+                        <TextBlock x:Name="TeacherText" Text=""
+                                   FontSize="{StaticResource TeacherFontSize}"
+                                   Foreground="{StaticResource TeacherForegroundBrush}"
+                                   HorizontalAlignment="Center" />
 
-                    <!-- 当前时间 -->
-                    <TextBlock x:Name="ClockText" Text=""
-                               FontSize="{StaticResource ClockFontSize}"
-                               Foreground="{StaticResource ClockForegroundBrush}"
-                               HorizontalAlignment="Center" Margin="0,16,0,0" />
-                </StackPanel>
+                        <!-- 当前时间 -->
+                        <TextBlock x:Name="ClockText" Text=""
+                                   FontSize="{StaticResource ClockFontSize}"
+                                   Foreground="{StaticResource ClockForegroundBrush}"
+                                   HorizontalAlignment="Center" Margin="0,16,0,0" />
+                    </StackPanel>
+                </Grid>
             </Viewbox>
 
             <!-- 通知模式(与呼叫模式互斥)。
-                 与呼叫模式一致:内部面板宽度写死 1400,外层 Viewbox 等比缩放。
-                 这样排版完全确定 —— 文本必然按 1400 宽度换行(不依赖测量传递,不会偏右),
-                 通知再长也只是整体缩小,绝不会被裁掉。StretchDirection=DownOnly 保证大屏不放大。 -->
-            <Viewbox x:Name="NoticePanel" IsVisible="False"
-                     Stretch="Uniform" StretchDirection="DownOnly">
-                <StackPanel Width="1400" Margin="72" Spacing="28">
-                    <Border Width="88" Height="88" CornerRadius="44"
-                            Background="{StaticResource IconBackgroundBrush}"
-                            HorizontalAlignment="Center">
-                        <Path
-                            Data="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.07-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9v6h4l5 5V4L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"
-                            Fill="{StaticResource WhiteBrush}"
-                            Width="40" Height="40" Stretch="Uniform"
-                            HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
+                 与呼叫共用字号和设计画布,短通知与姓名按相同比例缩放。
+                 长通知在固定宽度内换行,超出基础高度时整体缩小以显示完整内容。 -->
+            <Viewbox x:Name="NoticePanel" IsVisible="False" Stretch="Uniform">
+                <Grid Width="{StaticResource ContentWidth}" MinHeight="{StaticResource ContentMinHeight}" Margin="72">
+                    <StackPanel VerticalAlignment="Center" Spacing="24">
+                        <Border Width="88" Height="88" CornerRadius="44"
+                                Background="{StaticResource IconBackgroundBrush}"
+                                HorizontalAlignment="Center">
+                            <Path
+                                Data="M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.07-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9v6h4l5 5V4L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z"
+                                Fill="{StaticResource WhiteBrush}"
+                                Width="40" Height="40" Stretch="Uniform"
+                                HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
 
-                    <!-- 通知正文:固定 1400 宽内换行,靠 TextAlignment 居中 -->
-                    <TextBlock x:Name="NoticeText" Text=""
-                               FontSize="64" FontWeight="Bold"
-                               Foreground="{StaticResource WhiteBrush}"
-                               TextWrapping="Wrap" TextAlignment="Center" />
+                        <!-- 通知正文:固定 1400 宽内换行,靠 TextAlignment 居中 -->
+                        <TextBlock x:Name="NoticeText" Text=""
+                                   FontSize="{StaticResource HeadlineFontSize}" FontWeight="Bold"
+                                   Foreground="{StaticResource WhiteBrush}"
+                                   TextWrapping="Wrap" TextAlignment="Center" />
 
-                    <!-- 发送者 -->
-                    <TextBlock x:Name="NoticeFromText" Text=""
-                               FontSize="{StaticResource TeacherFontSize}"
-                               Foreground="{StaticResource TeacherForegroundBrush}"
-                               HorizontalAlignment="Center" />
-                </StackPanel>
+                        <!-- 发送者 -->
+                        <TextBlock x:Name="NoticeFromText" Text=""
+                                   FontSize="{StaticResource TeacherFontSize}"
+                                   Foreground="{StaticResource TeacherForegroundBrush}"
+                                   HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
             </Viewbox>
         </Grid>
     </Grid>

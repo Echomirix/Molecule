@@ -2,7 +2,7 @@ import {Hono} from 'hono';
 import {pool} from '../db.js';
 import {HttpError} from '../middleware.js';
 import {ensureClassroom} from '../services/classrooms.js';
-import {listCancelledSince, listQueued, reportPlayback, recoverLegacyPending, type PlaybackEvent} from '../services/calls.js';
+import {listCancelledSince, listQueued, reportPlayback, type PlaybackEvent} from '../services/calls.js';
 import {takePendingCommands} from '../services/playerCommands.js';
 import {touchClassroom} from '../services/presence.js';
 
@@ -36,8 +36,6 @@ playerRouter.get('/sync', async (c) => {
     }
 
     await ensureClassroom(classid);
-
-    await recoverLegacyPending(classid);
 
     const [queue, cancelled, commands] = await Promise.all([
         listQueued(classid),
@@ -102,8 +100,7 @@ playerRouter.post('/status', async (c) => {
 
 /**
  * POST /api/player/report — 两种传输模式共用的可确认播放上报。
- * 旧客户端仍可只发送 classid、call_id、playing/played 事件。
- * 新客户端附带 playback_id 与 revision，按播放尝试去重并防止旧回执覆盖重播。
+ * playback_id 与 revision 用于区分播放尝试，防止旧回执覆盖重播状态。
  */
 playerRouter.post('/report', async (c) => {
     const body: any = await c.req.json().catch(() => ({}));
@@ -116,12 +113,12 @@ playerRouter.post('/report', async (c) => {
     if (event !== 'playing' && event !== 'played' && event !== 'heartbeat' && event !== 'interrupted') {
         throw new HttpError(400, 'event 无效');
     }
-    const playbackId = body?.playback_id === undefined || body?.playback_id === null ? null : body.playback_id;
-    const revision = body?.revision === undefined || body?.revision === null ? null : body.revision;
-    if (playbackId !== null && (typeof playbackId !== 'string' || playbackId.length < 1 || playbackId.length > 128)) {
+    const playbackId = body?.playback_id;
+    const revision = body?.revision;
+    if (typeof playbackId !== 'string' || playbackId.trim().length < 1 || playbackId.length > 128) {
         throw new HttpError(400, 'playback_id 无效');
     }
-    if (revision !== null && (!Number.isInteger(revision) || revision < 0)) {
+    if (!Number.isSafeInteger(revision) || revision < 0 || revision > 2147483647) {
         throw new HttpError(400, 'revision 无效');
     }
 

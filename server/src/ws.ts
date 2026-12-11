@@ -2,7 +2,7 @@ import type {IncomingMessage, Server} from 'node:http';
 import {WebSocket, WebSocketServer} from 'ws';
 import {pool} from './db.js';
 import {registerC, registerS, unregisterC, unregisterS,} from './services/wsHub.js';
-import {expireOldCalls, listQueued, markPlayed, markPlaying, resetPlayingOnConnect,} from './services/calls.js';
+import {expireOldCalls, listQueued, resetPlayingOnConnect,} from './services/calls.js';
 import {ensureClassroom} from './services/classrooms.js';
 import {touchClassroom} from './services/presence.js';
 
@@ -124,12 +124,6 @@ async function handleSMessage(ws: WebSocket, classid: string, data: any): Promis
         return;
     }
     switch (msg.type) {
-        case 'call.playing':
-            await markPlaying(String(msg.call_id), classid);
-            break;
-        case 'call.played':
-            await markPlayed(String(msg.call_id), classid);
-            break;
         case 'player.status':
             // 教室播报端 30 秒心跳:刷新在线时间。
             // 在线判定已从内存连接注册表改为 classrooms.last_seen_at,

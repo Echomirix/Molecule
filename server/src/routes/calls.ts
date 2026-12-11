@@ -12,7 +12,11 @@ callsRouter.use(requireTeacher);
 callsRouter.post('/', async (c) => {
     const body: any = await c.req.json().catch(() => ({}));
     const {classid, kind: rawKind, student_name, reason, location, content} = body ?? {};
+    const dismissDelaySec = body?.dismiss_delay_sec === undefined ? 3 : body.dismiss_delay_sec;
     if (!classid) throw new HttpError(400, '缺少教室');
+    if (!Number.isInteger(dismissDelaySec) || dismissDelaySec < 0 || dismissDelaySec > 300) {
+        throw new HttpError(400, '收起延迟必须是 0 到 300 秒的整数');
+    }
 
     const kind: CallKind = rawKind === 'notice' ? 'notice' : 'call';
     const isNotice = kind === 'notice';
@@ -37,6 +41,7 @@ callsRouter.post('/', async (c) => {
         content: contentText,
         reason: isNotice ? '' : (reason ? String(reason).trim() : ''),
         location: isNotice ? '' : (location ? String(location).trim() : '办公室'),
+        dismissDelaySec,
     });
     return c.json({call, classroom_online: await isOnline(cid)}, 201);
 });

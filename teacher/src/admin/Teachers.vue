@@ -392,11 +392,11 @@ function openBindCode(t: Teacher) {
       <div v-else-if="devices.length === 0" class="empty">暂无绑定设备</div>
       <div v-else class="group">
         <div v-for="d in devices" :key="d.id" class="row" style="justify-content: space-between">
-          <div>
+          <div class="device-info">
             <div class="item-name">{{ d.device_info || '未知设备' }}</div>
             <div class="item-meta">token {{ d.token_prefix }}…</div>
           </div>
-          <button :disabled="revoking || devicesLoading" class="btn btn-secondary" style="min-height: 32px; padding: 0 12px" @click="revokeDevice(d)">{{ revoking ? '处理中…' : '吊销' }}
+          <button :disabled="revoking || devicesLoading" class="btn btn-secondary device-revoke" style="min-height: 32px; padding: 0 12px" @click="revokeDevice(d)">{{ revoking ? '处理中…' : '吊销' }}
           </button>
         </div>
       </div>
@@ -423,7 +423,7 @@ function openBindCode(t: Teacher) {
         <div v-else class="group">
           <label v-for="c in classrooms" :key="c.classid" class="row" style="cursor: pointer">
             <input v-model="authorizeIds" :disabled="authorizing" :value="c.classid" class="checkbox" type="checkbox"/>
-            <div>
+            <div class="classroom-info">
               <div class="item-name">{{ c.name || '未命名教室' }}</div>
               <div class="item-meta classid">{{ c.classid }}</div>
             </div>
@@ -442,12 +442,20 @@ function openBindCode(t: Teacher) {
 <style scoped>
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 16px;
 }
 
 .search {
   max-width: 240px;
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.toolbar .btn,
+.device-revoke {
+  flex-shrink: 0;
 }
 
 .list {
@@ -466,11 +474,22 @@ function openBindCode(t: Teacher) {
 
 .item-main {
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: 12px;
 }
 
+.item-info,
+.device-info,
+.classroom-info {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .avatar {
+  flex-shrink: 0;
   width: 44px;
   height: 44px;
   border-radius: 50%;
@@ -486,6 +505,8 @@ function openBindCode(t: Teacher) {
 .item-name {
   font-weight: 600;
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 8px;
 }
@@ -504,6 +525,9 @@ function openBindCode(t: Teacher) {
 
 .item-actions {
   display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 4px;
 }
 
@@ -527,6 +551,8 @@ function openBindCode(t: Teacher) {
 }
 
 .badge {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 999px;
@@ -616,12 +642,14 @@ function openBindCode(t: Teacher) {
 }
 
 .checkbox {
+  flex-shrink: 0;
   width: 22px;
   height: 22px;
   accent-color: var(--blue);
 }
 
 .dot {
+  flex-shrink: 0;
   width: 10px;
   height: 10px;
   border-radius: 50%;
@@ -631,5 +659,19 @@ function openBindCode(t: Teacher) {
 
 .dot.on {
   background: var(--green);
+}
+
+@media (max-width: 720px) {
+  .item {
+    flex-wrap: wrap;
+  }
+
+  .item-main {
+    flex-basis: 100%;
+  }
+
+  .item-actions {
+    margin-left: auto;
+  }
 }
 </style>

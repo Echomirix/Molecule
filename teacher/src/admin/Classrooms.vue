@@ -139,11 +139,13 @@ async function doDelete() {
 <style scoped>
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 16px;
 }
 
 .room {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 18px;
   display: flex;
   flex-direction: column;

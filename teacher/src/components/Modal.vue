@@ -92,17 +92,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 
 .modal-header {
   display: flex;
+  gap: 12px;
   align-items: center;
   justify-content: space-between;
   min-height: 44px;
 }
 
 .modal-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 17px;
   font-weight: 600;
 }
 
 .modal-close {
+  flex-shrink: 0;
   width: 30px;
   height: 30px;
   border-radius: 50%;
@@ -119,6 +123,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 }
 
 .modal-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 4px 0 12px;
 }
 

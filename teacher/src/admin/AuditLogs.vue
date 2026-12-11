@@ -95,6 +95,7 @@ function detailText(d: any): string {
 }
 
 .log-icon {
+  flex-shrink: 0;
   color: var(--text-tertiary);
   margin-top: 4px;
 }
@@ -105,6 +106,7 @@ function detailText(d: any): string {
 }
 
 .log-action {
+  overflow-wrap: anywhere;
   font-weight: 600;
   font-size: 15px;
 }
@@ -120,6 +122,9 @@ function detailText(d: any): string {
 }
 
 .log-meta {
+  min-width: 0;
+  max-width: 45%;
+  overflow-wrap: anywhere;
   text-align: right;
   flex-shrink: 0;
 }
@@ -136,6 +141,7 @@ function detailText(d: any): string {
 
 .pager {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 16px;

@@ -108,7 +108,7 @@ function fmt(t: string) {
                  class="fa-solid fa-bullhorn kind-icon"/>{{ c.kind === 'notice' ? '通知' : c.student_name }}
             </td>
             <td>{{ c.kind === 'notice' ? '—' : c.location }}</td>
-            <td class="wrap">{{ (c.kind === 'notice' ? c.content : c.reason) || '—' }}</td>
+            <td>{{ (c.kind === 'notice' ? c.content : c.reason) || '—' }}</td>
             <td>{{ c.teacher_name || '—' }}</td>
             <td>{{ c.classroom_name || '—' }}</td>
             <td><span :class="`st-${c.status}`" class="badge">{{ statusText[c.status] || c.status }}</span></td>
@@ -144,6 +144,8 @@ function fmt(t: string) {
 
 .table {
   width: 100%;
+  min-width: 1000px;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 14px;
 }
@@ -151,13 +153,27 @@ function fmt(t: string) {
 .table th, .table td {
   padding: 12px 16px;
   text-align: left;
-  white-space: nowrap;
 }
 
 .table thead th {
+  white-space: nowrap;
   color: var(--text-tertiary);
   font-weight: 500;
   border-bottom: 1px solid var(--separator);
+}
+
+.table th:nth-child(1) { width: 14%; }
+.table th:nth-child(2),
+.table th:nth-child(4),
+.table th:nth-child(5),
+.table th:nth-child(6) { width: 10%; }
+.table th:nth-child(3) { width: 28%; }
+.table th:nth-child(7) { width: 18%; }
+
+.table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
 }
 
 .table tbody tr + tr td {
@@ -166,11 +182,6 @@ function fmt(t: string) {
 
 .strong {
   font-weight: 600;
-}
-
-.wrap {
-  white-space: normal;
-  max-width: 360px;
 }
 
 .kind-icon {
@@ -184,6 +195,8 @@ function fmt(t: string) {
 }
 
 .badge {
+  display: inline-block;
+  white-space: nowrap;
   font-size: 12px;
   padding: 2px 10px;
   border-radius: 999px;
@@ -218,6 +231,7 @@ function fmt(t: string) {
 
 .pager {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 16px;

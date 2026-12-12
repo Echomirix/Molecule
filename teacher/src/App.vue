@@ -233,6 +233,12 @@ function openCall(classid: string) {
   .page {
     padding-block: 0.65rem calc(7rem + env(safe-area-inset-bottom));
   }
+  .page.compose {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100dvh - 9.75rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    padding-bottom: 0.5rem;
+  }
   .tabbar {
     position: fixed;
     z-index: 40;
@@ -261,6 +267,15 @@ function openCall(classid: string) {
   .tab svg {
     width: 21px;
     height: 21px;
+  }
+}
+@media (max-width: 760px) and (max-height: 700px) {
+  .chrome {
+    min-height: 3.25rem;
+  }
+  .page.compose {
+    min-height: calc(100dvh - 11rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    padding-top: 0.25rem;
   }
 }
 .page.compose {

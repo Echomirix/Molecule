@@ -575,25 +575,87 @@ function setMode(value: unknown) {
   .call-page {
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    padding: 0 0 24px;
+    flex: 1;
+    gap: 12px;
+    padding: 0;
   }
   .compose-card {
     width: 100%;
-    padding: 20px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 16px;
     border-radius: 20px;
   }
   .compose-head {
-    margin-bottom: 19px;
+    margin-bottom: 12px;
+  }
+  .mode-switch {
+    gap: 4px;
+    padding: 3px;
+    margin-bottom: 15px;
+  }
+  .mode-option {
+    min-height: 40px;
+    gap: 7px;
+  }
+  .form-fields {
+    gap: 11px;
+  }
+  .field-block {
+    gap: 6px;
+  }
+  .detail-grid {
+    gap: 10px;
+    margin-top: 12px;
+    padding-top: 12px;
+  }
+  .hint {
+    margin-top: 8px;
   }
   .submit-row {
     align-items: stretch;
     flex-direction: column;
+    margin-top: auto;
+    padding-top: 14px;
   }
   .submit-row .submit-button {
     width: 100%;
     min-height: 50px;
     border-radius: 15px;
+  }
+}
+@media (max-width: 760px) and (max-height: 700px) {
+  .compose-card {
+    padding: 12px;
+  }
+  .compose-head {
+    margin-bottom: 8px;
+  }
+  .mode-switch {
+    margin-bottom: 10px;
+  }
+  .form-fields {
+    gap: 7px;
+  }
+  .field-block {
+    gap: 4px;
+  }
+  .detail-grid {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+  .detail-item {
+    gap: 6px;
+  }
+  .hint {
+    margin-top: 5px;
+  }
+  .submit-row {
+    padding-top: 8px;
+  }
+  .submit-row .submit-button {
+    min-height: 48px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

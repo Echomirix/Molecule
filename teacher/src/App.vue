@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import {computed, onMounted, ref} from 'vue';
+import {onMounted, ref} from 'vue';
 import {api} from './lib/api';
 import {store, clearAuth, isBound, setCurrentClassid, setTeacher, type TeacherInfo} from './lib/store';
 import ToastHost from './components/ToastHost.vue';
@@ -52,12 +52,11 @@ function onBound() {
 }
 
 const tabs = [
-  {key: 'call', label: '呼叫', title: '发起呼叫', icon: Megaphone},
-  {key: 'queue', label: '队列', title: '播报队列', icon: ListOrdered},
-  {key: 'history', label: '历史', title: '历史记录', icon: History},
-  {key: 'settings', label: '设置', title: '设置', icon: Settings2},
+  {key: 'call', label: '呼叫', icon: Megaphone},
+  {key: 'queue', label: '队列', icon: ListOrdered},
+  {key: 'history', label: '历史', icon: History},
+  {key: 'settings', label: '设置', icon: Settings2},
 ] as const;
-const current = computed(() => tabs.find(t => t.key === tab.value)!);
 
 function navigate(key: Tab) {
   if (tab.value === key) return;
@@ -106,7 +105,6 @@ function openCall(classid: string) {
       </div>
     </header>
     <main class="shell page" :class="{ compose: tab === 'call' }">
-      <h1 class="display">{{ current.title }}</h1>
       <CallPage v-if="tab === 'call'" />
       <QueuePage v-else-if="tab === 'queue'" />
       <HistoryPage v-else-if="tab === 'history'" />
@@ -216,9 +214,6 @@ function openCall(classid: string) {
 .page {
   padding-block: clamp(1.5rem, 4vw, 3rem) 4rem;
 }
-.display {
-  margin-bottom: 1.5rem;
-}
 @media (max-width: 760px) {
   .shell {
     width: calc(100% - 2rem);
@@ -237,9 +232,6 @@ function openCall(classid: string) {
   }
   .page {
     padding-block: 0.65rem calc(7rem + env(safe-area-inset-bottom));
-  }
-  .display {
-    margin-bottom: 1.1rem;
   }
   .tabbar {
     position: fixed;

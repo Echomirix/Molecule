@@ -1,6 +1,6 @@
 import {pool} from '../db.js';
 import {newUuid} from '../crypto.js';
-import {isOnline, listOnlineClassids} from './presence.js';
+import {S_ONLINE_WINDOW_MS} from '../config.js';
 
 export interface ClassroomStatus {
     classid: string;
@@ -72,18 +72,20 @@ export async function getClassroomStatus(classid: string): Promise<ClassroomStat
                                      FROM classrooms
                                      WHERE classid = $1`, [classid]);
     if (rows.length === 0) throw new Error('教室不存在');
-    return toStatus(rows[0], await isOnline(classid));
+    return toStatus(rows[0], isOnlineFromLastSeen(rows[0].last_seen_at));
+}
+
+function isOnlineFromLastSeen(lastSeenAt: unknown): boolean {
+    if (!lastSeenAt) return false;
+    const timestamp = lastSeenAt instanceof Date ? lastSeenAt.getTime() : new Date(String(lastSeenAt)).getTime();
+    return Number.isFinite(timestamp) && timestamp > Date.now() - S_ONLINE_WINDOW_MS;
 }
 
 export async function listClassrooms(): Promise<ClassroomStatus[]> {
-    // 在线集合一次查完,避免逐条 isOnline 造成 N+1(教室数量多时差异明显)
-    const [{rows}, online] = await Promise.all([
-        pool.query(`SELECT classid, name, last_seen_at, player_status, player_status_at
-                    FROM classrooms
-                    ORDER BY created_at ASC`),
-        listOnlineClassids(),
-    ]);
-    return rows.map((r) => toStatus(r, online.has(String(r.classid))));
+    const {rows} = await pool.query(`SELECT classid, name, last_seen_at, player_status, player_status_at
+                                     FROM classrooms
+                                     ORDER BY created_at ASC`);
+    return rows.map((row) => toStatus(row, isOnlineFromLastSeen(row.last_seen_at)));
 }
 
 export async function renameClassroom(classid: string, name: string): Promise<void> {

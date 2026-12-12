@@ -15,6 +15,8 @@ import {cleanupPlayerCommands} from './services/playerCommands.js';
 export interface WorkerEnv {
     /** D1 数据库绑定(见 wrangler.toml 的 d1_databases) */
     DB: D1Database;
+    /** 设为 1 时记录 D1 每次调用的 rows_read / rows_written */
+    D1_LOG_METRICS?: string;
     /** 静态资源绑定(Workers Assets);未配置时为 undefined */
     ASSETS?: { fetch(request: Request): Promise<Response> };
 }
@@ -55,7 +57,7 @@ export default {
     async fetch(request: Request, env: WorkerEnv, ctx: ExecutionContext): Promise<Response> {
         // D1 驱动按请求注入:绑定是请求级的,而注入本身只是一次赋值。
         // 不注入 Broadcaster —— 边缘模式没有长连接,门面会自动空转,由轮询投递。
-        setDbDriver(new D1Driver(env.DB));
+        setDbDriver(new D1Driver(env.DB, env.D1_LOG_METRICS === '1' ? 'request' : undefined));
 
         if (!adminInitialized) {
             adminInitialized = true;
@@ -76,18 +78,21 @@ export default {
     },
 
     /**
-     * 定时任务(Cron Triggers),替代常驻进程里的 setInterval。
-     *
-     * 频率由 wrangler.toml 的 crons 决定:playing 超时回退需要分钟级粒度,
-     * 因此统一每分钟跑一轮,历史清理顺带完成 —— 它的开销远小于一次查询。
+     * 分钟级轮询负责过期和播放租约。每天 UTC 16:05(北京时间 00:05)清理终态历史和旧指令。
      */
-    async scheduled(_event: ScheduledEvent, env: WorkerEnv, ctx: ExecutionContext): Promise<void> {
-        setDbDriver(new D1Driver(env.DB));
+    async scheduled(event: ScheduledEvent, env: WorkerEnv, ctx: ExecutionContext): Promise<void> {
+        setDbDriver(new D1Driver(env.DB, env.D1_LOG_METRICS === '1' ? 'cron' : undefined));
         ctx.waitUntil((async () => {
             const expired = await expireOldCalls();
             const rolled = await recoverPlayingTimeout();
-            const history = await cleanupHistory();
-            const commands = await cleanupPlayerCommands();
+            const scheduledAt = new Date(event.scheduledTime);
+            const isDailyCleanup = scheduledAt.getUTCHours() === 16 && scheduledAt.getUTCMinutes() === 5;
+            let history = 0;
+            let commands = 0;
+            if (isDailyCleanup) {
+                history = await cleanupHistory();
+                commands = await cleanupPlayerCommands();
+            }
             if (expired > 0 || rolled > 0 || history > 0 || commands > 0) {
                 console.log(`[cron] 过期 ${expired} 条,playing 回退 ${rolled} 条,清理历史 ${history} 条,清理指令 ${commands} 条`);
             }

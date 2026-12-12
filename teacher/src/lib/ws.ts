@@ -3,7 +3,8 @@ import {store} from './store';
 type Listener = (msg: any) => void;
 
 let ws: WebSocket | null = null;
-let retryDelay = 1000;
+let retryDelay = 5000;
+let retryAfter = 0;
 const listeners = new Set<Listener>();
 
 function url(): string {
@@ -11,15 +12,23 @@ function url(): string {
     return `${proto}//${location.host}/ws?token=${encodeURIComponent(store.token)}`;
 }
 
-export function connectWs(): void {
-    if (!store.token || ws?.readyState === WebSocket.OPEN) return;
-    ws = new WebSocket(url());
+export function wsConnected(): boolean {
+    return ws?.readyState === WebSocket.OPEN;
+}
 
-    ws.onopen = () => {
-        retryDelay = 1000;
+// 仅在队列请求成功且服务端支持推送时尝试，不单独启动重连定时器。
+export function connectWs(): void {
+    if (!store.token || ws || Date.now() < retryAfter) return;
+    const socket = new WebSocket(url());
+    ws = socket;
+
+    socket.onopen = () => {
+        if (ws !== socket) return;
+        retryDelay = 5000;
         startPing();
     };
-    ws.onmessage = (e) => {
+    socket.onmessage = (e) => {
+        if (ws !== socket) return;
         try {
             const msg = JSON.parse(e.data);
             if (msg?.type === 'pong') return; // 心跳回包,不转发给业务
@@ -27,15 +36,16 @@ export function connectWs(): void {
         } catch { /* ignore */
         }
     };
-    ws.onclose = () => {
+    socket.onclose = () => {
+        if (ws !== socket) return;
         stopPing();
         ws = null;
         // 指数退避重连
-        setTimeout(() => connectWs(), retryDelay);
-        retryDelay = Math.min(retryDelay * 2, 30_000);
+        retryAfter = Date.now() + retryDelay;
+        retryDelay = Math.min(retryDelay * 2, 60_000);
     };
-    ws.onerror = () => {
-        ws?.close();
+    socket.onerror = () => {
+        socket.close();
     };
 }
 

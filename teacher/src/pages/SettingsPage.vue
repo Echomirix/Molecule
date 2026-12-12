@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import {computed, onMounted, ref} from 'vue';
+import {computed, watch, ref} from 'vue';
 import {api} from '../lib/api';
 import {getQueuePollSeconds, setQueuePollSeconds} from '../lib/prefs';
 import type {TeacherInfo} from '../lib/store';
@@ -8,6 +8,7 @@ import {toast} from '../lib/toast';
 import {disconnectWs} from '../lib/ws';
 import Modal from '../components/Modal.vue';
 import QrScanner from '../components/QrScanner.vue';
+import {ArrowRight, Building2, Check, Clock3, FileUp, LogOut, Plus, QrCode, Settings2, Trash2, UserRound, Users} from '@lucide/vue';
 
 // 名单
 const students = ref<{ id: number; name: string }[]>([]);
@@ -30,6 +31,7 @@ const presetKind = ref<'reason' | 'location'>('reason');
 const presetValue = ref('');
 const addingPreset = ref(false);
 
+const emit = defineEmits<{ 'open-call': [classid: string] }>();
 const cid = computed(() => currentClassroom.value?.classid ?? '');
 
 /** 取当前教室;没有授权教室时提示并中断(与 CallPage 的 openConfirm 写法一致) */
@@ -110,11 +112,13 @@ async function doBind() {
 }
 
 async function loadStudents() {
-  if (!cid.value) return;
+  const target = cid.value;
+  if (!target) return;
   try {
     const r = await api<{
       items: { id: number; name: string }[]
     }>(`/api/students?classid=${cid.value}`, {kind: 'teacher'});
+    if (target !== cid.value) return;
     students.value = r.items;
   } catch (e: any) {
     toast(e.message ?? '加载名单失败', 'error');
@@ -122,7 +126,8 @@ async function loadStudents() {
 }
 
 async function loadPresets() {
-  if (!cid.value) return;
+  const target = cid.value;
+  if (!target) return;
   try {
     const [r, l] = await Promise.all([
       api<{
@@ -132,6 +137,7 @@ async function loadPresets() {
         items: { value: string }[]
       }>(`/api/presets?classid=${cid.value}&kind=location`, {kind: 'teacher'}).then((x) => x.items.map((i) => i.value)),
     ]);
+    if (target !== cid.value) return;
     reasonPresets.value = r;
     locationPresets.value = l;
   } catch (e: any) {
@@ -139,10 +145,15 @@ async function loadPresets() {
   }
 }
 
-onMounted(() => {
+watch(cid, () => {
+  students.value = [];
+  reasonPresets.value = [];
+  locationPresets.value = [];
+  importPreview.value = null;
+  importText.value = '';
   loadStudents();
   loadPresets();
-});
+}, {immediate: true});
 
 // 名单操作
 function openAddStudent() {
@@ -295,53 +306,174 @@ function logout() {
 
 <template>
   <div class="settings-page">
-    <div class="page-head">
-      <h1 class="title">设置</h1>
-    </div>
+    <section class="settings-card identity-card">
+      <div class="identity-mark">{{ (store.teacher?.teacher_name || '师').slice(0, 1) }}</div>
+      <div class="identity-copy">
+        <span class="eyebrow">教师账号</span>
+        <strong>{{ store.teacher?.teacher_name || '教师' }}</strong>
+        <span>{{ store.teacher?.classrooms.length || 0 }} 间已授权教室</span>
+      </div>
+      <UserRound :size="19" class="identity-icon" />
+    </section>
 
-    <!-- 身份 -->
-    <div class="section-label">身份</div>
-    <div class="group" style="margin: 0 16px">
-      <div class="row">
-        <div class="avatar">{{ store.teacher?.teacher_name?.slice(0, 1) }}</div>
-        <div>
-          <div class="row-title">{{ store.teacher?.teacher_name }}</div>
-          <div class="caption">教师</div>
+    <div class="settings-grid">
+      <div class="settings-stack">
+        <section class="settings-card rooms-card">
+          <header class="section-head">
+            <span class="section-icon"><Building2 :size="18" /></span>
+            <div>
+              <h2>授权教室</h2>
+              <p>点击教室切换，点击箭头前往呼叫页</p>
+            </div>
+            <span class="section-count">{{ store.teacher?.classrooms.length || 0 }}</span>
+          </header>
+          <div v-if="!store.teacher?.classrooms?.length" class="settings-empty">
+            <Building2 :size="19" />
+            <span>尚未授权任何教室</span>
+          </div>
+          <div
+            v-for="c in store.teacher?.classrooms"
+            :key="c.classid"
+            :class="['room-option', { selected: c.classid === currentClassroom?.classid }]">
+            <button
+              class="room-select"
+              :aria-pressed="c.classid === currentClassroom?.classid"
+              @click="setCurrentClassid(c.classid)">
+              <span class="room-check"><Check v-if="c.classid === currentClassroom?.classid" :size="14" /></span>
+              <span class="room-option-copy">
+                <strong>{{ c.name || '未命名教室' }}</strong>
+                <small>{{ c.classid }}</small>
+              </span>
+            </button>
+            <button
+              class="room-arrow"
+              :aria-label="`前往${c.name || c.classid}的呼叫页`"
+              @click="emit('open-call', c.classid)">
+              <ArrowRight :size="17" />
+            </button>
+          </div>
+          <button class="settings-action" :disabled="looking || binding" @click="showScan = true">
+            <QrCode :size="17" />
+            <span>{{ looking ? '正在识别…' : '扫描二维码添加教室' }}</span>
+            <ArrowRight :size="15" class="action-arrow" />
+          </button>
+        </section>
+
+        <section class="settings-card refresh-card">
+          <header class="section-head">
+            <span class="section-icon"><Clock3 :size="18" /></span>
+            <div>
+              <h2>队列刷新</h2>
+              <p>网络推送中断时的自动同步频率</p>
+            </div>
+          </header>
+          <div class="refresh-setting">
+            <span>刷新间隔</span>
+            <div class="refresh-input">
+              <input
+                aria-label="队列刷新间隔（秒）"
+                v-model.number="pollSeconds"
+                class="field"
+                max="120"
+                min="1"
+                type="number"
+                @change="savePoll" />
+              <span>秒</span>
+            </div>
+          </div>
+          <p class="setting-note">范围 1–120 秒，保存在此浏览器中。</p>
+        </section>
+      </div>
+      <div class="settings-stack">
+        <section class="settings-card roster-card">
+          <header class="section-head">
+            <span class="section-icon green"><Users :size="18" /></span>
+            <div>
+              <h2>学生名单</h2>
+              <p>当前教室 · {{ students.length }} 位学生</p>
+            </div>
+          </header>
+          <div class="action-pair">
+            <button class="secondary-action" @click="openImport">
+              <FileUp :size="16" />
+              批量导入
+            </button>
+            <button class="secondary-action" @click="openAddStudent">
+              <Plus :size="16" />
+              添加学生
+            </button>
+          </div>
+          <div v-if="students.length" class="student-list">
+            <button
+              v-for="s in students"
+              :key="s.id"
+              class="student-chip"
+              :aria-label="`删除学生 ${s.name}`"
+              @click="confirmRemove(s)">
+              {{ s.name }}
+              <Trash2 :size="13" />
+            </button>
+          </div>
+          <div v-else class="settings-empty compact"><span>名单为空，添加或导入学生后即可快速呼叫。</span></div>
+        </section>
+
+        <section class="settings-card presets-card">
+          <header class="section-head">
+            <span class="section-icon violet"><Settings2 :size="18" /></span>
+            <div>
+              <h2>呼叫预设</h2>
+              <p>常用地点和呼叫原因</p>
+            </div>
+          </header>
+          <div class="preset-group">
+            <div class="preset-heading">
+              <span>地点</span>
+              <button class="text-action" @click="openAddPreset('location')">
+                <Plus :size="15" />
+                添加
+              </button>
+            </div>
+            <div class="preset-values">
+              <span v-for="value in locationPresets" :key="value">{{ value }}</span>
+              <small v-if="!locationPresets.length">暂无地点预设</small>
+            </div>
+          </div>
+          <div class="preset-group">
+            <div class="preset-heading">
+              <span>原因</span>
+              <button class="text-action" @click="openAddPreset('reason')">
+                <Plus :size="15" />
+                添加
+              </button>
+            </div>
+            <div class="preset-values">
+              <span v-for="value in reasonPresets" :key="value">{{ value }}</span>
+              <small v-if="!reasonPresets.length">暂无原因预设</small>
+            </div>
+          </div>
+        </section>
+
+        <button :disabled="loggingOut" class="logout-action" @click="logout">
+          <LogOut :size="17" />
+          <span>{{ loggingOut ? '正在退出…' : '退出教师账号' }}</span>
+        </button>
+        <div class="about-row">
+          <img src="/settings-anon.png" alt="" aria-hidden="true" />
+          <div>
+            <div class="about-name">Molecule</div>
+            <div class="about-caption">教室呼叫系统</div>
+          </div>
         </div>
       </div>
     </div>
 
-    <!-- 授权教室 -->
-    <div class="section-label">授权教室</div>
-    <div class="group" style="margin: 0 16px">
-      <div v-if="!store.teacher?.classrooms?.length" class="row">
-        <i class="fa-solid fa-circle-exclamation" style="color: #ff9500"/>
-        <span style="color: var(--text-secondary)">尚未授权任何教室,请联系电教管理员</span>
-      </div>
-      <label v-for="c in store.teacher?.classrooms" :key="c.classid" class="row" style="cursor: pointer">
-        <i class="fa-solid fa-chalkboard" style="color: var(--text-tertiary)"/>
-        <div>
-          <div class="row-title">{{ c.name || '未命名教室' }}</div>
-          <div class="caption classid">{{ c.classid }}</div>
-        </div>
-        <span :class="{ on: c.classid === currentClassroom?.classid }" class="dot" style="margin-left: auto"/>
-      </label>
-      <!-- 扫教室端设置页的二维码即可绑定:省去管理员在后台逐个勾选 -->
-      <button class="row" :disabled="looking || binding" @click="showScan = true">
-        <i class="fa-solid fa-qrcode" style="color: var(--blue)"/>
-        <span style="color: var(--blue)">
-          {{ looking ? '正在识别…' : '添加教室(扫教室端二维码)' }}
-        </span>
-      </button>
-    </div>
-
-    <QrScanner v-if="showScan" @detected="onScanned" @close="showScan = false"/>
+    <QrScanner v-if="showScan" @detected="onScanned" @close="showScan = false" />
 
     <!-- 二级确认:二维码里只有编号,名称是刚查出来的,让教师核对后再绑定 -->
     <Modal v-model="showConfirm" :busy="binding" title="确认添加教室">
       <div v-if="scanResult" style="text-align: center; padding: 4px 0 8px">
-        <i class="fa-solid fa-chalkboard" style="color: var(--blue); font-size: 30px"/>
-        <div style="font-size: 17px; font-weight: 600; margin: 12px 0 8px">
+        <Building2 :size="30" class="bind-classroom-icon" />
+        <div style="font-size: 1.0625rem; font-weight: 600; margin: 12px 0 8px">
           {{ scanResult.name || '未命名教室' }}
         </div>
         <div class="caption classid" style="justify-content: center">{{ scanResult.classid }}</div>
@@ -357,83 +489,30 @@ function logout() {
       </template>
     </Modal>
 
-    <!-- 学生名单 -->
-    <div class="section-label">学生名单 · {{ students.length }} 人</div>
-    <div class="group" style="margin: 0 16px">
-      <button class="row" @click="openImport">
-        <i class="fa-solid fa-file-import" style="color: var(--blue)"/>
-        <span style="color: var(--blue)">批量导入名单</span>
-      </button>
-      <button class="row" @click="openAddStudent">
-        <i class="fa-solid fa-plus" style="color: var(--blue)"/>
-        <span style="color: var(--blue)">添加学生</span>
-      </button>
-    </div>
-    <div v-if="students.length > 0" class="student-chips">
-      <span v-for="s in students" :key="s.id" class="chip" @click="confirmRemove(s)">
-        {{ s.name }}
-        <i class="fa-solid fa-xmark chip-x"/>
-      </span>
-    </div>
-
-    <!-- 预设 -->
-    <div class="section-label">预设选项</div>
-    <div class="group" style="margin: 0 16px">
-      <button class="row" @click="openAddPreset('reason')">
-        <i class="fa-solid fa-plus" style="color: var(--blue)"/>
-        <span style="color: var(--blue)">添加原因预设</span>
-      </button>
-      <button class="row" @click="openAddPreset('location')">
-        <i class="fa-solid fa-plus" style="color: var(--blue)"/>
-        <span style="color: var(--blue)">添加地点预设</span>
-      </button>
-    </div>
-    <div v-if="reasonPresets.length || locationPresets.length" class="preset-area">
-      <div v-if="reasonPresets.length" class="preset-line caption">原因:{{ reasonPresets.join('、') }}</div>
-      <div v-if="locationPresets.length" class="preset-line caption">地点:{{ locationPresets.join('、') }}</div>
-    </div>
-
-    <!-- 队列刷新 -->
-    <div class="section-label">队列刷新</div>
-    <div class="group" style="margin: 0 16px">
-      <div class="row">
-        <i class="fa-solid fa-rotate" style="color: var(--blue)"/>
-        <div style="flex: 1">
-          <div class="row-title">刷新间隔</div>
-          <div class="caption">秒(1-120)。队列页的兜底轮询,实时更新仍走推送</div>
-        </div>
-        <input v-model.number="pollSeconds" class="field poll-input" max="120" min="1"
-               type="number" @change="savePoll"/>
-      </div>
-    </div>
-
-    <!-- 退出 -->
-    <div class="section-label"></div>
-    <div class="group" style="margin: 0 16px">
-      <button :disabled="loggingOut" class="row" @click="logout">
-        <i class="fa-solid fa-arrow-right-from-bracket" style="color: var(--red)"/>
-        <span style="color: var(--red)">{{ loggingOut ? '正在退出…' : '退出登录' }}</span>
-      </button>
-    </div>
-
-    <div class="about-row">
-      <img src="/settings-anon.png" alt="" aria-hidden="true"/>
-      <div>
-        <div class="about-name">Molecule</div>
-        <div class="about-caption">教室呼叫系统</div>
-      </div>
-    </div>
-
     <!-- 批量导入弹窗 -->
     <Modal v-model="showImport" :busy="importingStudents" title="批量导入名单">
       <p class="caption" style="margin-bottom: 12px">每行一个姓名,自动去重</p>
-      <textarea v-model="importText" :disabled="importingStudents" class="field import-area" placeholder="张三&#10;李四&#10;王五" rows="8"/>
+      <textarea
+        v-model="importText"
+        @input="importPreview = null"
+        :disabled="importingStudents"
+        class="field import-area"
+        placeholder="张三&#10;李四&#10;王五"
+        rows="8" />
       <div v-if="importPreview" class="preview">
-        将新增 <b>{{ importPreview.added }}</b> 人,跳过 <b>{{ importPreview.skipped }}</b> 个重复
+        将新增
+        <b>{{ importPreview.added }}</b>
+        人,跳过
+        <b>{{ importPreview.skipped }}</b>
+        个重复
       </div>
       <template #footer>
         <button :disabled="importingStudents" class="btn btn-secondary" @click="showImport = false">取消</button>
-        <button v-if="!importPreview" :disabled="importingStudents || !importText.trim()" class="btn btn-primary" @click="previewImport">
+        <button
+          v-if="!importPreview"
+          :disabled="importingStudents || !importText.trim()"
+          class="btn btn-primary"
+          @click="previewImport">
           预览
         </button>
         <button v-else :disabled="importingStudents" class="btn btn-primary" @click="doImport">
@@ -444,7 +523,7 @@ function logout() {
 
     <!-- 添加学生 -->
     <Modal v-model="showAddStudent" :busy="addingStudent" title="添加学生">
-      <input v-model="newStudentName" :disabled="addingStudent" class="field" placeholder="学生姓名"/>
+      <input v-model="newStudentName" :disabled="addingStudent" class="field" placeholder="学生姓名" />
       <template #footer>
         <button :disabled="addingStudent" class="btn btn-secondary" @click="showAddStudent = false">取消</button>
         <button :disabled="addingStudent || !newStudentName.trim()" class="btn btn-primary" @click="addStudent">
@@ -454,8 +533,15 @@ function logout() {
     </Modal>
 
     <!-- 添加预设 -->
-    <Modal v-model="showAddPreset" :busy="addingPreset" :title="presetKind === 'reason' ? '添加原因预设' : '添加地点预设'">
-      <input v-model="presetValue" :disabled="addingPreset" :placeholder="presetKind === 'reason' ? '如:订正作业' : '如:教务处'" class="field"/>
+    <Modal
+      v-model="showAddPreset"
+      :busy="addingPreset"
+      :title="presetKind === 'reason' ? '添加原因预设' : '添加地点预设'">
+      <input
+        v-model="presetValue"
+        :disabled="addingPreset"
+        :placeholder="presetKind === 'reason' ? '如:订正作业' : '如:教务处'"
+        class="field" />
       <template #footer>
         <button :disabled="addingPreset" class="btn btn-secondary" @click="showAddPreset = false">取消</button>
         <button :disabled="addingPreset || !presetValue.trim()" class="btn btn-primary" @click="addPreset">
@@ -468,7 +554,9 @@ function logout() {
     <Modal v-model="showDeleteStudent" :busy="deletingStudent" title="删除学生">
       <p style="color: var(--text-secondary)">确定从名单删除「{{ deleteTarget?.name }}」吗?</p>
       <template #footer>
-        <button :disabled="deletingStudent" class="btn btn-secondary" @click="showDeleteStudent = false">取消</button>
+        <button :disabled="deletingStudent" class="btn btn-secondary" @click="showDeleteStudent = false">
+          取消
+        </button>
         <button :disabled="deletingStudent" class="btn btn-danger" @click="doRemoveStudent">
           {{ deletingStudent ? '删除中…' : '删除' }}
         </button>
@@ -478,90 +566,13 @@ function logout() {
 </template>
 
 <style scoped>
-.settings-page {
-  padding-bottom: 24px;
-}
-
-.page-head {
-  padding: 20px 16px 8px;
-}
-
-.row-title {
-  font-weight: 500;
-}
-
-.classid {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  word-break: break-all;
-}
-
-.avatar {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  background: var(--fill);
-  color: var(--blue);
-  font-size: 20px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--gray-4);
-}
-
-.dot.on {
-  background: var(--blue);
-}
-
-.student-chips {
-  padding: 12px 16px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: var(--bg-elevated);
-  font-size: 14px;
-  color: var(--text-primary);
-  cursor: pointer;
-}
-
-.chip-x {
-  color: var(--text-tertiary);
-  font-size: 12px;
-}
-
-.chip:active {
-  transform: scale(0.95);
-}
-
-.preset-area {
-  padding: 12px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .import-area {
   resize: vertical;
 }
 
 .preview {
   margin-top: 12px;
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--text-secondary);
 }
 
@@ -581,14 +592,401 @@ function logout() {
 }
 
 .about-name {
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 
 .about-caption {
-  font-size: 12px;
+  font-size: 0.75rem;
 }
 .poll-input {
   width: 76px;
   text-align: center;
+}
+.settings-page {
+  padding: 8px 0 34px;
+}
+.settings-card {
+  min-width: 0;
+  background: var(--surface, #fff);
+  border: 1px solid var(--line, #e7eaf0);
+  border-radius: 20px;
+  box-shadow: 0 10px 30px rgba(30, 48, 82, 0.045);
+}
+.identity-card {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 18px 21px;
+  margin-bottom: 18px;
+}
+.identity-mark {
+  width: 50px;
+  height: 50px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 17px;
+  background: linear-gradient(145deg, #4c98f0, #1d65c7);
+  color: #fff;
+  font-size: 1.25rem;
+  font-weight: 700;
+  box-shadow: 0 7px 16px rgba(43, 112, 199, 0.2);
+}
+.identity-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.identity-copy strong {
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+.identity-copy > span:last-child {
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+}
+.identity-icon {
+  margin-left: auto;
+  color: var(--text-tertiary);
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.94fr) minmax(0, 1.06fr);
+  gap: 16px;
+  align-items: start;
+}
+.rooms-card,
+.roster-card,
+.presets-card,
+.refresh-card {
+  padding: 20px;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 17px;
+}
+.section-icon {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #edf4ff;
+  color: #387bc9;
+}
+.section-icon.green {
+  background: #eaf7ef;
+  color: #28885a;
+}
+.section-icon.violet {
+  background: #f0edff;
+  color: #7461ca;
+}
+.section-head > div {
+  min-width: 0;
+  flex: 1;
+}
+.section-head h2 {
+  font-size: 1rem;
+  letter-spacing: -0.015em;
+}
+.section-head p {
+  margin-top: 3px;
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.section-count {
+  min-width: 27px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  padding: 0 7px;
+  border-radius: 9px;
+  background: #f1f4f8;
+  color: #647289;
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+.settings-stack {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 15px;
+}
+.room-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  border-radius: 12px;
+  transition: background 0.15s ease;
+}
+.room-select {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 9px;
+  text-align: left;
+  border-radius: 12px;
+}
+.room-option:not(.selected) .room-select:hover {
+  background: #f7f9fc;
+}
+.room-option.selected {
+  background: #f0f6ff;
+}
+.room-check {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid #d5dce7;
+  border-radius: 50%;
+  color: white;
+}
+.room-option.selected .room-check {
+  border-color: var(--blue, #076be5);
+  background: var(--blue, #076be5);
+}
+.room-option-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.room-option-copy strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.room-option-copy small {
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+  font-family: ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+.room-arrow {
+  flex: 0 0 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  color: var(--blue);
+}
+.room-arrow:hover {
+  background: #dfecff;
+}
+.room-option button:focus-visible {
+  outline-offset: -3px;
+}
+.settings-action {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 9px;
+  padding: 13px 10px;
+  border: 1px dashed #cbd8e8;
+  border-radius: 13px;
+  color: #286fc5;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: left;
+}
+.settings-action:disabled {
+  opacity: 0.58;
+}
+.action-arrow {
+  margin-left: auto;
+}
+.settings-empty {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 14px;
+  color: var(--text-tertiary);
+  font-size: 0.8125rem;
+}
+.settings-empty.compact {
+  padding: 6px 1px;
+}
+.action-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.secondary-action {
+  min-height: 40px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  border: 1px solid var(--line, #e7eaf0);
+  border-radius: 12px;
+  color: #40516a;
+  font-size: 0.75rem;
+  font-weight: 600;
+  transition: background 0.14s ease;
+}
+.secondary-action:hover {
+  background: #f7f9fc;
+}
+.student-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 14px;
+}
+.student-chip {
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: #f3f6fa;
+  color: #4c5b70;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.student-chip svg {
+  flex: none;
+  color: var(--text-tertiary);
+}
+.preset-group + .preset-group {
+  margin-top: 15px;
+  padding-top: 14px;
+  border-top: 1px solid #edf0f4;
+}
+.preset-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #526177;
+  font-size: 0.8125rem;
+  font-weight: 650;
+}
+.text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  color: #286fc5;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.text-action:hover {
+  background: #edf4ff;
+}
+.preset-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.preset-values > span {
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: #f3f6fa;
+  color: #68758a;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.preset-values small {
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+}
+.refresh-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: #4d5b71;
+  font-size: 0.8125rem;
+}
+.refresh-input {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-tertiary);
+}
+.refresh-input .field {
+  width: 76px;
+  min-height: 38px;
+  padding: 7px 9px;
+  text-align: center;
+  font-size: 0.875rem;
+}
+.setting-note {
+  margin-top: 9px;
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+}
+.logout-action {
+  width: 100%;
+  min-height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  border: 1px solid #f0d9d6;
+  border-radius: 14px;
+  background: #fff;
+  color: #c34e46;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.logout-action:disabled {
+  opacity: 0.55;
+}
+.settings-page .about-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin: 1px 0 0;
+  color: var(--text-tertiary);
+}
+.settings-page .about-row img {
+  width: 31px;
+  height: 31px;
+  object-fit: contain;
+}
+.settings-page .about-name {
+  font-size: 0.75rem;
+}
+.settings-page .about-caption {
+  font-size: 0.75rem;
+}
+.bind-classroom-icon {
+  color: #387bc9;
+}
+.classid {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+  .identity-card {
+    padding: 15px;
+  }
+  .settings-stack {
+    gap: 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-option,
+  .secondary-action {
+    transition: none;
+  }
 }
 </style>

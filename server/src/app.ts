@@ -44,7 +44,7 @@ export function createApp(opts: AppOptions = {}): Hono<AppEnv> {
     });
 
     app.use('/api/*', async (c, next) => {
-        if (c.req.path.startsWith('/api/calls') || c.req.path.startsWith('/api/player/')
+        if (c.req.path.startsWith('/api/calls') || c.req.path === '/api/player/sync'
             || c.req.path.startsWith('/api/admin/calls')) await expireOldCalls();
         await next();
     });

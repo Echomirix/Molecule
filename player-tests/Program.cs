@@ -3,6 +3,20 @@ using System.Text;
 using Molecule.Player.Models;
 using Molecule.Player.Services;
 
+var pollSnapshot = new PlayerStatusSnapshot("buffering", "buffering", 2, 17, true);
+var syncUri = new Uri(PollingStatusQuery.Append("https://example.invalid/api/player/sync?classid=room%20id", pollSnapshot, 30));
+var syncQuery = System.Web.HttpUtility.ParseQueryString(syncUri.Query);
+if (syncQuery["interval_sec"] != "30" || syncQuery["snapshot"] != System.Text.Json.JsonSerializer.Serialize(pollSnapshot))
+    throw new Exception("D1 sync URL should carry the current snake_case snapshot and polling interval");
+var pingUri = new Uri(PollingStatusQuery.Append("https://example.invalid/api/player/ping?classid=id", pollSnapshot, 300));
+var pingQuery = System.Web.HttpUtility.ParseQueryString(pingUri.Query);
+if (pingQuery["interval_sec"] != "300" || pingQuery["snapshot"] != syncQuery["snapshot"])
+    throw new Exception("D1 ping should carry the same status snapshot and its keepalive interval");
+if (PollingStatusQuery.Append("https://example.invalid/api/player/ping?classid=id", null, 0)
+    != "https://example.invalid/api/player/ping?classid=id&interval_sec=0")
+    throw new Exception("Idle polling without keepalive should not attach an unnecessary status payload");
+Console.WriteLine("Polling status query regression checks passed");
+
 await StateMachineChecks.RunAsync();
 VolumeBoostChecks.Run();
 EdgeGecChecks.Run();

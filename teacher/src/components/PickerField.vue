@@ -1,106 +1,87 @@
 <script lang="ts" setup>
-import {computed, onBeforeUnmount, onMounted, ref} from 'vue';
+import {computed, ref} from 'vue';
+import {ComboboxRoot, ComboboxAnchor, ComboboxInput, ComboboxTrigger, ComboboxPortal,
+  ComboboxContent, ComboboxViewport, ComboboxItem} from 'reka-ui';
+import {Check, ChevronDown} from '@lucide/vue';
 
-const props = withDefaults(defineProps<{
-  modelValue: string;
-  options: string[];
-  placeholder?: string;
-  allowCustom?: boolean;
-}>(), {placeholder: '', allowCustom: true});
+const props = defineProps<{modelValue: string; options: string[]; placeholder?: string; id?: string}>();
+const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>();
+const filter = ref('');
+const matches = computed(() => props.options.filter(value => value.includes(filter.value.trim())).slice(0, 50));
 
-const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>();
-
-const open = ref(false);
-const query = ref(props.modelValue);
-const root = ref<HTMLElement>();
-
-const filtered = computed(() => {
-  const q = query.value.trim();
-  if (!q) return props.options.slice(0, 50);
-  return props.options.filter((o) => o.includes(q)).slice(0, 50);
-});
-
-function select(o: string) {
-  query.value = o;
-  emit('update:modelValue', o);
-  open.value = false;
-}
-
-function onFocus() {
-  open.value = true;
-}
-
-function onClickOutside(e: MouseEvent) {
-  if (root.value && !root.value.contains(e.target as Node)) open.value = false;
-}
-
-onMounted(() => document.addEventListener('click', onClickOutside));
-onBeforeUnmount(() => document.removeEventListener('click', onClickOutside));
-
-function onInput() {
-  emit('update:modelValue', query.value);
-  open.value = true;
+function type(value: string) {
+  filter.value = value;
+  emit('update:modelValue', value);
 }
 </script>
 
 <template>
-  <div ref="root" class="picker">
-    <input
-        v-model="query"
+  <ComboboxRoot
+    class="picker"
+    open-on-focus
+    open-on-click
+    ignore-filter
+    :reset-search-term-on-blur="false"
+    :reset-search-term-on-select="false"
+    @update:open="
+      (open) => {
+        if (!open) filter = '';
+      }
+    "
+    @update:model-value="
+      (value) => {
+        if (typeof value === 'string') emit('update:modelValue', value);
+      }
+    ">
+    <ComboboxAnchor class="anchor">
+      <ComboboxInput
+        :id="id"
+        :model-value="modelValue"
         :placeholder="placeholder"
+        :aria-label="placeholder"
+        autocomplete="off"
         class="field"
-        @focus="onFocus"
-        @input="onInput"
-    />
-    <Transition name="pop">
-      <div v-if="open && filtered.length > 0" class="dropdown">
-        <button v-for="o in filtered" :key="o" class="option" type="button" @mousedown.prevent="select(o)">
-          {{ o }}
-        </button>
-      </div>
-    </Transition>
-  </div>
+        @update:model-value="type" />
+      <ComboboxTrigger v-if="options.length" class="picker-toggle" :aria-label="'展开' + placeholder">
+        <ChevronDown :size="17" />
+      </ComboboxTrigger>
+    </ComboboxAnchor>
+    <ComboboxPortal>
+      <ComboboxContent
+        v-if="matches.length"
+        class="picker-menu"
+        align="start"
+        position="popper"
+        :side-offset="6"
+        :collision-padding="12">
+        <ComboboxViewport>
+          <ComboboxItem v-for="value in matches" :key="value" :value="value" class="picker-option">
+            {{ value }}
+            <Check v-if="value === modelValue" :size="17" />
+          </ComboboxItem>
+        </ComboboxViewport>
+      </ComboboxContent>
+    </ComboboxPortal>
+  </ComboboxRoot>
 </template>
 
 <style scoped>
 .picker {
+  min-width: 0;
+}
+.anchor {
+  display: flex;
+  align-items: center;
   position: relative;
 }
-
-.dropdown {
+.field {
+  padding-right: 2.6rem;
+}
+.picker-toggle {
   position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
   right: 0;
-  max-height: 220px;
-  overflow-y: auto;
-  background: #fff;
-  border-radius: 12px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.14);
-  z-index: 50;
-  padding: 6px;
-}
-
-.option {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 10px 12px;
-  border-radius: 8px;
-  font-size: 16px;
-}
-
-.option:hover {
-  background: var(--gray-6);
-}
-
-.pop-enter-active, .pop-leave-active {
-  transition: opacity 160ms ease, transform 160ms var(--spring);
-}
-
-.pop-enter-from, .pop-leave-to {
-  opacity: 0;
-  transform: scale(0.98) translateY(-4px);
-  transform-origin: top;
+  width: 42px;
+  height: 100%;
+  color: var(--text-secondary);
 }
 </style>

@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import {Camera} from '@lucide/vue';
 import {ref} from 'vue';
 import {api} from '../lib/api';
 import {parseBindCode} from '../lib/bind-code';
@@ -62,45 +63,74 @@ async function onScanned(text: string) {
   <div class="bind">
     <div class="bind-card">
       <div class="logo">
-        <img alt="教室呼叫" src="/bind.png"/>
+        <img alt="教室呼叫" src="/bind.png" />
       </div>
       <h1 class="display" style="text-align: center">教室呼叫</h1>
-      <p class="caption" style="text-align: center; margin-top: 6px">教师端 · 扫码绑定身份后开始使用</p>
+      <p class="caption" style="text-align: center; margin-top: 6px">使用管理员提供的绑定码登录教师端</p>
 
       <div class="segmented">
-        <button :disabled="loading" :class="{ on: mode === 'input' }" class="seg" @click="mode = 'input'; scanning = false">输入绑定码</button>
-        <button :disabled="loading" :class="{ on: mode === 'scan' }" class="seg" @click="mode = 'scan'; scanning = true">扫码绑定</button>
+        <button
+          :disabled="loading"
+          :class="{ on: mode === 'input' }"
+          class="seg"
+          @click="
+            mode = 'input';
+            scanning = false;
+          ">
+          输入绑定码
+        </button>
+        <button
+          :disabled="loading"
+          :class="{ on: mode === 'scan' }"
+          class="seg"
+          @click="
+            mode = 'scan';
+            scanning = true;
+          ">
+          扫码绑定
+        </button>
       </div>
 
       <template v-if="mode === 'input'">
         <input
-            v-model="code" class="field" placeholder="粘贴绑定码"
-            @keyup.enter="doBind"
-        />
-        <button :disabled="loading || !code.trim()" class="btn btn-primary" style="width: 100%; margin-top: 16px"
-                @click="doBind">
+          v-model="code"
+          aria-label="绑定码"
+          :disabled="loading"
+          class="field"
+          placeholder="粘贴绑定码"
+          @keyup.enter="doBind" />
+        <button
+          :disabled="loading || !code.trim()"
+          class="btn btn-primary"
+          style="width: 100%; margin-top: 16px"
+          @click="doBind">
           {{ loading ? '绑定中…' : '绑定' }}
         </button>
       </template>
       <template v-else>
         <div class="scan-hint">
-          <i class="fa-solid fa-camera"/>
+          <Camera :size="32" />
           <p>将管理员生成的教师绑定码放入取景框</p>
           <p class="caption">请允许浏览器使用摄像头；也可以切换到「输入绑定码」</p>
         </div>
       </template>
 
-      <p class="caption" style="text-align: center; margin-top: 20px">
-        没有绑定码?请联系电教管理员生成
-      </p>
+      <p class="caption" style="text-align: center; margin-top: 20px">没有绑定码？请联系电教管理员。</p>
     </div>
-    <QrScanner v-if="scanning" tip="请扫描管理员生成的教师身份绑定码" @detected="onScanned" @close="scanning = false; mode = 'input'"/>
+    <QrScanner
+      v-if="scanning"
+      tip="请扫描管理员生成的教师身份绑定码"
+      @detected="onScanned"
+      @close="
+        scanning = false;
+        mode = 'input';
+      " />
   </div>
 </template>
 
 <style scoped>
 .bind {
-  min-height: 100%;
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -109,11 +139,13 @@ async function onScanned(text: string) {
 
 .bind-card {
   width: 100%;
-  max-width: 360px;
+  max-width: 400px;
   background: var(--bg-elevated);
   border-radius: 20px;
   padding: 36px 24px;
-  box-shadow: var(--shadow-card);
+  box-shadow:
+    0 16px 56px #2035620d,
+    var(--shadow-card);
   display: flex;
   flex-direction: column;
 }
@@ -143,12 +175,12 @@ async function onScanned(text: string) {
 
 .seg {
   flex: 1;
-  padding: 8px 0;
+  min-height: 42px;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 500;
   color: var(--text-secondary);
-  transition: all 200ms var(--spring-damped);
+  transition: background 160ms var(--spring-damped);
 }
 
 .seg.on {
@@ -163,8 +195,8 @@ async function onScanned(text: string) {
   padding: 24px 0;
 }
 
-.scan-hint i {
-  font-size: 40px;
+.scan-hint svg {
+  font-size: 2.5rem;
   color: var(--gray-2);
   margin-bottom: 12px;
 }

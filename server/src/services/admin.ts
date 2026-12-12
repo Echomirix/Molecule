@@ -57,14 +57,14 @@ export async function deleteTeacher(id: string): Promise<void> {
 
 export async function listTeacherDevices(teacherId: string): Promise<any[]> {
     const {rows} = await pool.query(
-        `SELECT id, token, device_info, created_at, last_used_at
+        `SELECT id, substr(token, 1, 8) AS token_prefix, device_info, created_at, last_used_at
          FROM teacher_tokens
          WHERE teacher_id = $1
          ORDER BY created_at DESC`,
         [teacherId],
     );
     // 不返回完整 token,仅返回前 8 位便于识别
-    return rows.map((r) => ({...r, token_prefix: r.token.slice(0, 8)}));
+    return rows;
 }
 
 export async function revokeDevice(tokenId: number, teacherId: string): Promise<void> {

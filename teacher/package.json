@@ -10,8 +10,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@fortawesome/fontawesome-free": "^6.6.0",
+    "@lucide/vue": "^1.91.0",
     "jsqr": "^1.4.0",
+    "reka-ui": "^2.12.0",
     "vue": "^3.5.12"
   },
   "devDependencies": {

@@ -49,7 +49,7 @@ export const requireTeacher: MiddlewareHandler<AppEnv> = async (c, next) => {
     const token = bearerToken(c);
     if (!token) throw new HttpError(401, '未认证');
     const {rows} = await pool.query(
-        `SELECT t.id, t.name, t.disabled
+        `SELECT t.id, t.name, t.disabled, tk.last_used_at
          FROM teacher_tokens tk
                   JOIN teachers t ON t.id = tk.teacher_id
          WHERE tk.token = $1`,
@@ -58,9 +58,14 @@ export const requireTeacher: MiddlewareHandler<AppEnv> = async (c, next) => {
     if (rows.length === 0) throw new HttpError(401, '会话无效');
     const t = rows[0];
     if (t.disabled) throw new HttpError(401, '账号已停用');
-    // 更新 last_used_at(异步,不阻塞)
-    pool.query('UPDATE teacher_tokens SET last_used_at = $2 WHERE token = $1', [token, new Date()]).catch(() => {
-    });
+    // 每 5 分钟最多写一次。条件更新让并发请求只有第一个请求能刷新时间戳。
+    const lastUsedAt = t.last_used_at instanceof Date ? t.last_used_at.getTime() : Date.parse(String(t.last_used_at ?? ''));
+    if (!Number.isFinite(lastUsedAt) || lastUsedAt <= Date.now() - 5 * 60_000) {
+        pool.query(
+            'UPDATE teacher_tokens SET last_used_at = $2 WHERE token = $1 AND (last_used_at IS NULL OR last_used_at <= $3)',
+            [token, new Date(), new Date(Date.now() - 5 * 60_000)],
+        ).catch(() => {});
+    }
     c.set('teacher', {teacherId: t.id, teacherName: t.name});
     await next();
 };

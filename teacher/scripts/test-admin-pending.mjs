@@ -65,12 +65,12 @@ assert.equal(teacher.disabled, false, '编辑提交期间停用开关不可改�
 
 assert.match(source, /<Modal v-model="showCreate" :busy="creating" title="新增教师">/);
 assert.match(source, /:disabled="creating" class="btn btn-secondary" @click="showCreate = false">取消/);
-assert.match(source, /:disabled="creating \|\| !formName\.trim\(\)" class="btn btn-primary" @click="doCreate">\{\{ creating \? '创建中…' : '创建' \}\}/);
+assert.match(source, /:disabled="creating \|\| !formName\.trim\(\)" class="btn btn-primary" @click="doCreate">\s*\{\{ creating \? '创建中…' : '创建' \}\}/);
 assert.match(source, /:disabled="revoking" class="btn btn-secondary" @click="showDevices = false">/);
 assert.match(source, /authorizeLoadError\.value \|\| !current\.value\) return/);
 assert.match(source, /await openDevices\(teacher, true\)/);
 assert.match(source, /t\.disabled = !t\.disabled;\s*notify\(t\.disabled \? '已禁用' : '已启用'\);\s*await load\(\);/);
 assert.match(source, /function toggleCurrentDisabled\(\) \{\s*if \(!editing\.value && current\.value\)/);
-assert.match(source, /:aria-disabled="editing" class="switch-row" @click="toggleCurrentDisabled"/);
+assert.match(source.replace(/\s+/g, " "), /<SwitchRoot :model-value="!current!\.disabled" :disabled="editing" aria-label="教师账号启用状态" class="account-switch" @update:model-value="toggleCurrentDisabled">/);
 assert.match(source, /toast\(e\.message \?\? '加载教师列表失败', 'error'\)/);
 console.log('后台真实创建流程防重复、失败重试及按钮状态回归检查通过');

@@ -85,7 +85,9 @@ public class PlayerChannel : IPlayerChannel
     public string? LastReportError => _reporter.LastError;
     public DateTimeOffset? LastReportAcknowledgedAt => _reporter.LastAcknowledgedAt;
     public Task ReportStatusAsync(PlayerStatusSnapshot status, CancellationToken token = default)
-        => _reporter.StatusAsync(status, token);
+        => _inner is PollingChannel polling
+            ? polling.ReportStatusAsync(status, token)
+            : _reporter.StatusAsync(status, token);
 
     public void SetIdle(bool idle) => _inner.SetIdle(idle);
 

@@ -6,17 +6,23 @@ import type {DbDriver, QueryResult} from '../db.js';
  * 这里自己声明而不引入 @cloudflare/workers-types:那会把整套 Workers 全局类型
  * 塞进 Node 构建,而这个项目要同时跑在两种运行时上。实际用到的只有这三个成员。
  */
+interface D1Meta {
+    changes?: number;
+    rows_read?: number;
+    rows_written?: number;
+}
+
 export interface D1PreparedStatement
 {
     bind(...values: any[]): D1PreparedStatement;
 
-    all<T>(): Promise<{ results?: T[]; meta?: { changes?: number } }>;
+    all<T>(): Promise<{ results?: T[]; meta?: D1Meta }>;
 }
 
 export interface D1Database
 {
     prepare(sql: string): D1PreparedStatement;
-    batch?<T = any>(statements: D1PreparedStatement[]): Promise<Array<{results?: T[]; meta?: {changes?: number}}>>;
+    batch?<T = any>(statements: D1PreparedStatement[]): Promise<Array<{results?: T[]; meta?: D1Meta}>>;
 }
 
 /**
@@ -29,12 +35,18 @@ export interface D1Database
  *   2. 返回值:D1 给的是 {results, meta},这里归一成 {rows, rowCount}。
  *
  * 不实现 ensureDatabase:D1 的数据库在 Cloudflare 后台创建,没有对应的 SQL 入口;
- * 表结构仍由 applySchema 在启动时自动应用。
+ * 表结构由部署时的 D1 迁移维护。
  */
 export class D1Driver implements DbDriver
 {
-    constructor(private readonly db: D1Database)
+    constructor(private readonly db: D1Database, private readonly source?: 'request' | 'cron')
     {
+    }
+
+    // 仅在显式开启诊断时记录计费元数据，不记录 SQL、参数、设备编号或令牌。
+    private record(meta?: D1Meta): void {
+        if (!this.source || !meta || (meta.rows_read == null && meta.rows_written == null)) return;
+        console.log('[D1]', {source: this.source, rows_read: meta.rows_read, rows_written: meta.rows_written});
     }
 
     nowSql(): string
@@ -49,6 +61,7 @@ export class D1Driver implements DbDriver
             : this.db.prepare(sql);
 
         const res = await stmt.all<T>();
+        this.record(res.meta);
         const rows = (res.results ?? []) as T[];
         return {
             rows,
@@ -66,6 +79,7 @@ export class D1Driver implements DbDriver
         });
         const results = await this.db.batch<T>(prepared);
         return results.map((result) => {
+            this.record(result.meta);
             const rows = (result.results ?? []) as T[];
             return {rows, rowCount: result.meta?.changes ?? rows.length};
         });

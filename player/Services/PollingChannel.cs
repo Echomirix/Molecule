@@ -36,6 +36,11 @@ public class PollingChannel : IPlayerChannel
     /// <summary>待机中(上课):不拉数据,只低频保活</summary>
     private volatile bool _idle;
 
+    private readonly object _statusLock = new();
+    private readonly SemaphoreSlim _statusPostLock = new(1, 1);
+    private PlayerStatusSnapshot? _latestStatus;
+    private string? _latestStatusKey;
+
     internal PollingChannel(AppSettings settings, PlaybackReporter reporter)
     {
         _settings = settings;
@@ -92,7 +97,7 @@ public class PollingChannel : IPlayerChannel
         try
         {
             using var res = await _http.GetAsync(
-                $"{_settings.EdgeBaseUrl}/api/player/ping?classid={Uri.EscapeDataString(_settings.Classid)}", token);
+                BuildSnapshotUrl($"{_settings.EdgeBaseUrl}/api/player/ping?classid={Uri.EscapeDataString(_settings.Classid)}"), token);
         }
         catch
         {
@@ -127,6 +132,7 @@ public class PollingChannel : IPlayerChannel
         {
             var url = $"{_settings.EdgeBaseUrl}/api/player/sync?classid={Uri.EscapeDataString(_settings.Classid)}";
             if (_since is { } since) url += $"&since={Uri.EscapeDataString(since.ToString("O"))}";
+            url = BuildSnapshotUrl(url);
 
             using var res = await _http.GetAsync(url, token);
             if (!res.IsSuccessStatusCode) return false;
@@ -191,7 +197,56 @@ public class PollingChannel : IPlayerChannel
         => _reporter.SendAsync(report, token);
 
     public Task ReportStatusAsync(PlayerStatusSnapshot status, CancellationToken token = default)
-        => _reporter.StatusAsync(status, token);
+    {
+        var key = $"{status.Phase}|{status.Reason}|{status.QueueCount}|{status.ClassIslandConnected}";
+        var changed = false;
+        lock (_statusLock)
+        {
+            _latestStatus = status;
+            if (key != _latestStatusKey)
+            {
+                _latestStatusKey = key;
+                changed = true;
+            }
+        }
+        if (changed) _ = PostLatestChangedStatusAsync(key, status, token);
+        return Task.CompletedTask;
+    }
+
+    private async Task PostLatestChangedStatusAsync(
+        string key,
+        PlayerStatusSnapshot status,
+        CancellationToken token)
+    {
+        try
+        {
+            await _statusPostLock.WaitAsync(token);
+            try
+            {
+                lock (_statusLock)
+                {
+                    if (_latestStatusKey != key) return;
+                }
+                await _reporter.StatusAsync(status, token);
+            }
+            finally
+            {
+                _statusPostLock.Release();
+            }
+        }
+        catch
+        {
+            // The latest status is also carried by the next sync/ping request.
+        }
+    }
+
+    private string BuildSnapshotUrl(string url)
+    {
+        PlayerStatusSnapshot? snapshot;
+        lock (_statusLock) snapshot = _latestStatus;
+        var intervalSeconds = _idle ? _settings.IdlePollIntervalSafe : _settings.PollIntervalSafe;
+        return PollingStatusQuery.Append(url, snapshot, intervalSeconds);
+    }
 
     public void SetIdle(bool idle)
     {

@@ -1,13 +1,15 @@
 <script lang="ts" setup>
-import {onMounted, ref} from 'vue';
+import {computed, onMounted, ref} from 'vue';
 import {api} from './lib/api';
-import {clearAuth, isBound, setTeacher, type TeacherInfo} from './lib/store';
+import {store, clearAuth, isBound, setCurrentClassid, setTeacher, type TeacherInfo} from './lib/store';
 import ToastHost from './components/ToastHost.vue';
 import BindPage from './pages/BindPage.vue';
 import CallPage from './pages/CallPage.vue';
 import QueuePage from './pages/QueuePage.vue';
 import HistoryPage from './pages/HistoryPage.vue';
 import SettingsPage from './pages/SettingsPage.vue';
+
+import {AudioLines, History, ListOrdered, LoaderCircle, Megaphone, Settings2, WifiOff} from '@lucide/vue';
 
 type Tab = 'call' | 'queue' | 'history' | 'settings';
 
@@ -49,153 +51,232 @@ function onBound() {
   tab.value = 'call';
 }
 
-const tabs: { key: Tab; label: string; icon: string }[] = [
-  {key: 'call', label: '呼叫', icon: 'fa-bullhorn'},
-  {key: 'queue', label: '队列', icon: 'fa-list-ol'},
-  {key: 'history', label: '历史', icon: 'fa-clock-rotate-left'},
-  {key: 'settings', label: '设置', icon: 'fa-gear'},
-];
+const tabs = [
+  {key: 'call', label: '呼叫', title: '发起呼叫', icon: Megaphone},
+  {key: 'queue', label: '队列', title: '播报队列', icon: ListOrdered},
+  {key: 'history', label: '历史', title: '历史记录', icon: History},
+  {key: 'settings', label: '设置', title: '设置', icon: Settings2},
+] as const;
+const current = computed(() => tabs.find(t => t.key === tab.value)!);
+
+function navigate(key: Tab) {
+  if (tab.value === key) return;
+  tab.value = key;
+  window.scrollTo(0, 0);
+}
+
+function openCall(classid: string) {
+  setCurrentClassid(classid);
+  navigate('call');
+}
 </script>
 
 <template>
-  <div v-if="restoring" class="boot">
-    <i class="fa-solid fa-circle-notch fa-spin"/>
+  <div v-if="restoring" class="boot" role="status" aria-label="正在恢复身份">
+    <LoaderCircle class="spin" :size="30" />
   </div>
-
-  <div v-else-if="restoreError" class="restore-error">
+  <div v-else-if="restoreError" class="boot">
+    <WifiOff :size="32" />
     <p>{{ restoreError }}</p>
     <button class="btn btn-primary" @click="restoreIdentity">重试</button>
   </div>
-
-  <div v-else-if="!bound" class="bind-wrap">
-    <BindPage @bound="onBound"/>
-  </div>
-
-  <div v-else class="app">
-    <main class="page">
-      <Transition mode="out-in" name="page">
-        <CallPage v-if="tab === 'call'" key="call"/>
-        <QueuePage v-else-if="tab === 'queue'" key="queue"/>
-        <HistoryPage v-else-if="tab === 'history'" key="history"/>
-        <SettingsPage v-else key="settings"/>
-      </Transition>
+  <div v-else-if="!bound" class="bind-wrap"><BindPage @bound="onBound" /></div>
+  <template v-else>
+    <header class="teacher-bar">
+      <div class="shell chrome">
+        <div class="wordmark">
+          <span><AudioLines :size="22" /></span>
+          Molecule
+        </div>
+        <nav class="tabbar material" aria-label="教师端导航">
+          <button
+            v-for="t in tabs"
+            :key="t.key"
+            class="tab"
+            :aria-current="tab === t.key ? 'page' : undefined"
+            @click="navigate(t.key)">
+            <component :is="t.icon" :size="19" />
+            {{ t.label }}
+          </button>
+        </nav>
+        <button class="identity" title="账户设置" @click="navigate('settings')">
+          <span class="avatar" aria-hidden="true">{{ store.teacher?.teacher_name?.slice(0, 1) || '师' }}</span>
+          <span class="name">{{ store.teacher?.teacher_name }}</span>
+        </button>
+      </div>
+    </header>
+    <main class="shell page" :class="{ compose: tab === 'call' }">
+      <h1 class="display">{{ current.title }}</h1>
+      <CallPage v-if="tab === 'call'" />
+      <QueuePage v-else-if="tab === 'queue'" />
+      <HistoryPage v-else-if="tab === 'history'" />
+      <SettingsPage v-else @open-call="openCall" />
     </main>
-
-    <nav class="tabbar material">
-      <button
-          v-for="t in tabs" :key="t.key"
-          :class="{ active: tab === t.key }" class="tab"
-          @click="tab = t.key"
-      >
-        <i :class="`fa-solid ${t.icon}`"/>
-        <span>{{ t.label }}</span>
-      </button>
-    </nav>
-  </div>
-
-  <ToastHost/>
+  </template>
+  <ToastHost />
 </template>
 
 <style scoped>
-.restore-error {
-  min-height: 100vh;
+.boot,
+.bind-wrap {
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 20px;
-  padding: 24px;
+  gap: 1rem;
+  padding: 1rem;
+}
+.boot {
+  color: var(--text-secondary);
   text-align: center;
+}
+.shell {
+  width: min(100% - 3rem, 1040px);
+  margin-inline: auto;
+}
+.teacher-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  padding-top: env(safe-area-inset-top);
+  background: var(--material);
+  backdrop-filter: blur(22px) saturate(165%);
+  box-shadow: 0 1px 0 rgb(20 35 60 / 5%);
+}
+.chrome {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  min-height: 4.5rem;
+}
+.wordmark,
+.identity,
+.tabbar,
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.wordmark {
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.045em;
+}
+.wordmark span,
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 2.15rem;
+  height: 2.15rem;
+  flex: none;
+}
+.wordmark span {
+  background: linear-gradient(145deg, #329aff, #055cda);
+  color: white;
+  border-radius: 11px;
+}
+.identity {
+  justify-self: end;
+  min-width: 0;
+  max-width: 90%;
+  font-size: 0.9rem;
+  font-weight: 550;
+}
+.avatar {
+  border-radius: 50%;
+  color: #1458ae;
+  background: #e0edff;
+}
+.name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tabbar {
+  gap: 0.25rem;
+  background: transparent;
+  backdrop-filter: none;
+}
+.tab {
+  min-height: 42px;
+  padding-inline: 1rem;
+  border-radius: 13px;
+  font-size: 0.94rem;
+  font-weight: 550;
   color: var(--text-secondary);
 }
-
-.boot {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-tertiary);
-  font-size: 28px;
+.tab:hover {
+  background: var(--fill);
 }
-
-.bind-wrap {
-  min-height: 100%;
-}
-
-.app {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-.page {
-  flex: 1;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding-bottom: 16px;
-}
-
-.tabbar {
-  display: flex;
-  flex-shrink: 0;
-  width: 100%;
-  height: calc(50px + env(safe-area-inset-bottom));
-  padding-bottom: env(safe-area-inset-bottom);
-  border-top: 1px solid var(--separator);
-  position: sticky;
-  bottom: 0;
-  z-index: 20;
-}
-
-.tab {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  font-size: 10px;
-  color: var(--text-tertiary);
-  transition: color 120ms ease-out;
-}
-
-.tab i {
-  font-size: 22px;
-}
-
-.tab.active {
+.tab[aria-current] {
   color: var(--blue);
+  background: #e7f1ff;
 }
-
-.tab:active {
-  transform: scale(0.92);
+.page {
+  padding-block: clamp(1.5rem, 4vw, 3rem) 4rem;
 }
-
-/* 页面切换:淡入 + 轻微上移 */
-.page-enter-active, .page-leave-active {
-  transition: opacity 160ms ease, transform 160ms var(--spring-damped);
+.display {
+  margin-bottom: 1.5rem;
 }
-
-.page-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
-}
-
-.page-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-
-@media (min-width: 720px) {
-  .app {
-    max-width: 480px;
-    margin: 0 auto;
-    box-shadow: 0 0 40px rgba(0, 0, 0, 0.08);
+@media (max-width: 760px) {
+  .shell {
+    width: calc(100% - 2rem);
   }
-
+  .chrome {
+    min-height: 3.75rem;
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+  .teacher-bar {
+    position: static;
+    backdrop-filter: none;
+    background: transparent;
+    box-shadow: none;
+  }
+  .page {
+    padding-block: 0.65rem calc(7rem + env(safe-area-inset-bottom));
+  }
+  .display {
+    margin-bottom: 1.1rem;
+  }
   .tabbar {
-    width: 100%;
-    margin: 0 auto;
+    position: fixed;
+    z-index: 40;
+    inset: auto 0 calc(0.75rem + env(safe-area-inset-bottom));
+    margin: auto;
+    width: min(26rem, 100% - 2rem);
+    padding: 6px;
+    background: var(--material);
+    backdrop-filter: blur(26px) saturate(175%);
+    border-radius: 26px;
+    border: 1px solid #ffffffaa;
+    box-shadow:
+      0 5px 25px #15335c1c,
+      0 1px 4px #15335c12;
   }
+  .tab {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 52px;
+    gap: 3px;
+    padding: 0;
+    font-size: 0.75rem;
+    border-radius: 20px;
+  }
+  .tab svg {
+    width: 21px;
+    height: 21px;
+  }
+}
+.page.compose {
+  max-width: 44rem;
+  animation: call-enter 180ms ease-out;
+}
+@keyframes call-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 </style>

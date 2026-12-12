@@ -38,7 +38,7 @@ database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
 
 # 定时任务:替代常驻进程里的 setInterval。
-# playing 超时回退需要分钟级粒度,历史清理在同一轮里顺带完成。
+# 每分钟检查过期和播放超时，每天北京时间 00:05 清理历史和旧指令。
 [triggers]
 crons = ["* * * * *"]
 

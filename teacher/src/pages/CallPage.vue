@@ -5,6 +5,8 @@ import {currentClassroom, setCurrentClassid, store} from '../lib/store';
 import {toast} from '../lib/toast';
 import Modal from '../components/Modal.vue';
 import PickerField from '../components/PickerField.vue';
+import {ToggleGroupItem, ToggleGroupRoot, SelectRoot, SelectTrigger, SelectValue, SelectPortal, SelectContent, SelectViewport, SelectItem, SelectItemText, SelectItemIndicator} from 'reka-ui';
+import {Monitor, Check, ChevronDown, Building2, Clock3, Megaphone, Send, UserRound} from '@lucide/vue';
 
 // 消息格式:call=呼叫学生,notice=发送通知
 type MsgMode = 'call' | 'notice';
@@ -43,6 +45,7 @@ async function loadPresets() {
         items: { value: string }[]
       }>(`/api/presets?classid=${cid}&kind=location`, {kind: 'teacher'}).then((x) => x.items.map((i) => i.value)),
     ]);
+    if (cid !== classroom.value?.classid) return;
     students.value = s;
     reasonPresets.value = r;
     locationPresets.value = l;
@@ -120,113 +123,126 @@ async function doCall() {
 function isDismissDelayValid(): boolean {
   return Number.isInteger(dismissDelaySec.value) && dismissDelaySec.value >= 0 && dismissDelaySec.value <= 300;
 }
+
+function setMode(value: unknown) {
+  if (!submitting.value && typeof value === 'string' && (value === 'call' || value === 'notice')) mode.value = value;
+}
 </script>
 
 <template>
   <div class="call-page">
-    <!-- 教室选择器(多教室时) -->
-    <div v-if="hasMultipleRooms" class="section-label" style="padding-top: 8px">当前教室</div>
-    <div v-if="hasMultipleRooms" class="group" style="margin: 0 16px">
-      <label class="row">
-        <i class="fa-solid fa-chalkboard" style="color: var(--text-tertiary)"/>
-        <select v-model="store.currentClassid" :disabled="submitting" class="plain-select" @change="setCurrentClassid(store.currentClassid)">
-          <option v-for="c in store.teacher!.classrooms" :key="c.classid" :value="c.classid">
-            {{ c.name || c.classid.slice(0, 8) }}
-          </option>
-        </select>
-      </label>
-    </div>
-
-    <!-- 未授权教室提示 -->
-    <div v-if="!hasClassroom" class="no-room">
-      <i class="fa-solid fa-circle-exclamation"/>
-      <div>
-        <div class="no-room-title">尚未授权任何教室</div>
-        <div class="caption">请联系电教管理员为你的账号授权教室后再使用</div>
-      </div>
-    </div>
-
-    <!-- 消息格式切换 -->
-    <div class="msg-switch">
-      <button :disabled="submitting" :class="{ on: mode === 'call' }" class="seg" @click="mode = 'call'">
-        <i class="fa-solid fa-user"/> 呼叫学生
-      </button>
-      <button :disabled="submitting" :class="{ on: mode === 'notice' }" class="seg" @click="mode = 'notice'">
-        <i class="fa-solid fa-bullhorn"/> 发送通知
-      </button>
-    </div>
-
-    <!-- 呼叫学生表单 -->
-    <template v-if="mode === 'call'">
-      <div class="section-label">呼叫学生</div>
-      <div class="group form-group">
-        <div class="form-row">
-          <label class="form-label">学生姓名</label>
-          <PickerField v-model="studentName" :options="students" placeholder="搜索或输入姓名"/>
+    <section class="compose-card">
+      <header class="compose-head">
+        <div class="room-context">
+          <span class="eyebrow">发送至</span>
+          <strong v-if="!hasMultipleRooms">{{ classroom?.name || '当前教室' }}</strong>
         </div>
-        <div class="form-row">
-          <label class="form-label">呼叫地点</label>
-          <PickerField v-model="location" :options="locationPresets" placeholder="选择或输入地点"/>
-        </div>
-        <div class="form-row">
-          <label class="form-label">呼叫原因</label>
-          <PickerField v-model="reason" :options="reasonPresets" placeholder="选择或输入原因"/>
+        <SelectRoot v-if="hasMultipleRooms" :model-value="store.currentClassid" :disabled="submitting"
+                    @update:model-value="value => { if (typeof value === 'string') setCurrentClassid(value) }">
+          <SelectTrigger class="room-select-wrap" aria-label="选择教室">
+            <Monitor :size="17" />
+            <SelectValue class="room-name" />
+            <ChevronDown :size="16" />
+          </SelectTrigger>
+          <SelectPortal>
+            <SelectContent class="picker-menu room-menu" position="popper" align="end" :side-offset="6" :collision-padding="12">
+              <SelectViewport>
+                <SelectItem v-for="c in store.teacher!.classrooms" :key="c.classid" :value="c.classid" class="picker-option">
+                  <SelectItemText>{{ c.name || c.classid.slice(0, 8) }}</SelectItemText>
+                  <SelectItemIndicator><Check :size="17" /></SelectItemIndicator>
+                </SelectItem>
+              </SelectViewport>
+            </SelectContent>
+          </SelectPortal>
+        </SelectRoot>
+      </header>
+
+      <div v-if="!hasClassroom" class="no-room" role="status">
+        <Building2 :size="20" />
+        <div>
+          <strong>还没有可用教室</strong>
+          <p>请联系管理员为你的账号授权教室。</p>
         </div>
       </div>
-    </template>
 
-    <!-- 发送通知表单 -->
-    <template v-else>
-      <div class="section-label">通知内容</div>
-      <div class="group form-group">
-        <div class="form-row">
-          <textarea v-model="noticeContent" class="field notice-area" maxlength="500" placeholder="请班长课间到办公室..."
-                    rows="4"/>
-          <div class="notice-count caption">{{ noticeContent.length }}/500</div>
+      <ToggleGroupRoot
+        :model-value="mode"
+        :disabled="submitting"
+        aria-label="消息类型"
+        class="mode-switch"
+        type="single"
+        @update:model-value="setMode">
+        <ToggleGroupItem class="mode-option" value="call">
+          <UserRound :size="17" />
+          <span>呼叫学生</span>
+        </ToggleGroupItem>
+        <ToggleGroupItem class="mode-option" value="notice">
+          <Megaphone :size="17" />
+          <span>文字通知</span>
+        </ToggleGroupItem>
+      </ToggleGroupRoot>
+
+      <div v-if="mode === 'call'" class="form-fields">
+        <label class="field-block">
+          <span class="field-label">学生姓名</span>
+          <PickerField v-model="studentName" :options="students" placeholder="搜索或输入学生姓名" />
+        </label>
+        <label class="field-block">
+          <span class="field-label">呼叫地点</span>
+          <PickerField v-model="location" :options="locationPresets" placeholder="选择或输入地点" />
+        </label>
+        <label class="field-block">
+          <span class="field-label">呼叫原因</span>
+          <PickerField v-model="reason" :options="reasonPresets" placeholder="选择或输入原因" />
+        </label>
+      </div>
+      <div v-else class="field-block notice-block">
+        <label class="field-label" for="notice-content">通知内容</label>
+        <textarea
+          id="notice-content"
+          v-model="noticeContent"
+          class="field notice-area"
+          maxlength="500"
+          placeholder="写下要传达给教室的内容"
+          rows="4" />
+        <span class="count">{{ noticeContent.length }} / 500</span>
+      </div>
+
+      <div class="detail-grid">
+        <div class="detail-item">
+          <label for="dismiss-delay">
+            <Clock3 :size="16" />
+            播完后停留
+          </label>
+          <div class="delay-control">
+            <input
+              id="dismiss-delay"
+              v-model.number="dismissDelaySec"
+              :disabled="submitting"
+              class="delay-input"
+              max="300"
+              min="0"
+              step="1"
+              type="number" />
+            <span>秒</span>
+          </div>
         </div>
       </div>
-    </template>
+      <p class="hint">语音播完后开始计时，0–300 秒可选。</p>
+      <footer class="submit-row">
+        <button :disabled="submitting || !hasClassroom" class="submit-button" @click="openConfirm">
+          <span>{{ submitting ? '正在发送…' : mode === 'call' ? '确认呼叫' : '发送通知' }}</span>
+          <Send v-if="!submitting" :size="17" />
+          <span v-else class="button-spinner" aria-hidden="true" />
+        </button>
+      </footer>
+    </section>
 
-    <div class="section-label">{{ mode === 'call' ? '呼叫老师' : '发送者' }}</div>
-    <div class="group" style="margin: 0 16px">
-      <div class="row">
-        <i class="fa-solid fa-user-tie" style="color: var(--text-tertiary)"/>
-        <span>{{ store.teacher?.teacher_name }}</span>
-        <span class="caption" style="margin-left: auto">自动带出</span>
-      </div>
-    </div>
-
-    <div class="section-label">播报画面</div>
-    <div class="group form-group">
-      <div class="form-row">
-        <label class="form-label" for="dismiss-delay">语音播完后停留（秒）</label>
-        <input
-            id="dismiss-delay"
-            v-model.number="dismissDelaySec"
-            :disabled="submitting"
-            class="field dismiss-delay-input"
-            max="300"
-            min="0"
-            step="1"
-            type="number"
-        />
-        <div class="caption" style="margin-top: 8px">等待教室播报端播完所有语音遍数和间隔，再按此时间收起画面。0 秒表示播完立即收起；最短总时长由语音决定。</div>
-      </div>
-    </div>
-
-    <div class="call-btn-wrap">
-      <button :disabled="submitting || !hasClassroom" class="btn btn-primary call-btn" @click="openConfirm">
-        <i :class="mode === 'call' ? 'fa-solid fa-bullhorn' : 'fa-solid fa-paper-plane'"/>
-        {{ mode === 'call' ? '呼叫' : '发送通知' }}
-      </button>
-    </div>
-
-    <!-- 二次确认弹窗(自实现) -->
     <Modal v-model="showConfirm" :busy="submitting" :title="mode === 'call' ? '确认呼叫' : '确认发送通知'">
       <div class="confirm-body">
         <template v-if="mode === 'call'">
           <div class="confirm-student">
-            <i class="fa-solid fa-user"/>
+            <UserRound :size="19" />
             <span class="confirm-name">{{ studentName }}</span>
           </div>
           <div class="confirm-rows">
@@ -250,7 +266,7 @@ function isDismissDelayValid(): boolean {
         </template>
         <template v-else>
           <div class="confirm-notice">
-            <i class="fa-solid fa-bullhorn"/>
+            <Megaphone :size="20" />
             <p>{{ noticeContent }}</p>
           </div>
           <div class="confirm-rows">
@@ -268,7 +284,7 @@ function isDismissDelayValid(): boolean {
       <template #footer>
         <button :disabled="submitting" class="btn btn-secondary" @click="showConfirm = false">取消</button>
         <button :disabled="submitting" class="btn btn-primary" @click="doCall">
-          {{ submitting ? '提交中…' : (mode === 'call' ? '确认呼叫' : '确认发送') }}
+          {{ submitting ? '提交中…' : mode === 'call' ? '确认呼叫' : '确认发送' }}
         </button>
       </template>
     </Modal>
@@ -276,137 +292,252 @@ function isDismissDelayValid(): boolean {
 </template>
 
 <style scoped>
-.call-page {
-  padding-bottom: 24px;
+.compose-card {
+  min-width: 0;
+  background: var(--surface, #fff);
+  border: 1px solid var(--line, #e7eaf0);
+  border-radius: 24px;
+  box-shadow: 0 14px 38px rgba(30, 48, 82, 0.06);
 }
-
-.form-group {
-  margin: 0 16px;
-  padding: 4px 16px;
+.compose-card {
+  padding: clamp(22px, 3vw, 34px);
 }
-
-.form-row {
-  padding: 12px 0;
-}
-
-.form-row + .form-row {
-  border-top: 1px solid var(--separator);
-}
-
-.form-label {
-  display: block;
-  font-size: 13px;
-  color: var(--text-tertiary);
-  margin-bottom: 8px;
-}
-
-.dismiss-delay-input {
-  max-width: 140px;
-}
-
-.plain-select {
-  width: 100%;
-  border: none;
-  background: none;
-  font-size: 17px;
-  outline: none;
-}
-
-.no-room {
+.compose-head {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: 12px 16px 0;
-  padding: 14px 16px;
-  border-radius: var(--radius-md);
-  background: rgba(255, 149, 0, 0.12);
-  color: #b26a00;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
 }
-
-.no-room i {
-  font-size: 22px;
+.eyebrow {
+  font-size: 0.8125rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted, #68758a);
 }
-
-.no-room-title {
-  font-weight: 600;
-  font-size: 15px;
-}
-
-/* 消息格式切换 */
-.msg-switch {
+.room-select-wrap {
   display: flex;
-  background: var(--fill);
-  border-radius: 10px;
-  padding: 3px;
-  margin: 12px 16px 0;
+  align-items: center;
+  gap: 9px;
+  max-width: 50%;
+  min-width: 0;
+  padding: 10px 13px;
+  border: 1px solid var(--line, #e7eaf0);
+  border-radius: 13px;
+  color: var(--ink-soft, #46546b);
 }
-
-.seg {
-  flex: 1;
-  padding: 9px 0;
-  border-radius: 8px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--text-secondary);
+.room-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.no-room {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  margin-bottom: 20px;
+  padding: 16px;
+  border-radius: 16px;
+  background: #fff7e8;
+  color: #87540a;
+}
+.no-room strong {
+  display: block;
+}
+.no-room p {
+  font-size: 0.875rem;
+  margin-top: 3px;
+  color: #896d42;
+}
+.mode-switch {
+  display: flex;
+  gap: 6px;
+  padding: 5px;
+  background: #f1f3f7;
+  border-radius: 15px;
+  margin-bottom: 24px;
+}
+.mode-option {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  transition: all 200ms var(--spring-damped);
+  gap: 9px;
+  min-height: 45px;
+  flex: 1;
+  border-radius: 11px;
+  color: #68758a;
+  font-weight: 600;
+  transition:
+    background 0.18s ease,
+    color 0.18s ease,
+    box-shadow 0.18s ease;
 }
-
-.seg.on {
+.mode-option[data-state='on'] {
   background: #fff;
-  color: var(--text-primary);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  color: #172338;
+  box-shadow: 0 2px 8px rgba(24, 43, 75, 0.1);
 }
-
+.mode-option:focus-visible {
+  outline: 3px solid rgba(7, 107, 229, 0.24);
+  outline-offset: 2px;
+}
+.form-fields {
+  display: grid;
+  gap: 18px;
+}
+.field-block {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.field-label {
+  font-size: 0.875rem;
+  font-weight: 650;
+  color: #44536a;
+}
+.notice-block {
+  position: relative;
+  margin-bottom: 14px;
+}
 .notice-area {
+  min-height: 144px;
   resize: vertical;
-  min-height: 96px;
+  line-height: 1.55;
+  padding-bottom: 30px;
+}
+.count {
+  position: absolute;
+  right: 13px;
+  bottom: 11px;
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid #edf0f4;
+}
+.detail-item {
+  min-width: 0;
+  display: grid;
+  gap: 9px;
+}
+.detail-item > span,
+.detail-item > label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.8125rem;
+  color: #758198;
+}
+.detail-item strong {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.delay-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.delay-input {
+  width: 82px;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line, #e7eaf0);
+  border-radius: 10px;
+  background: #fff;
+  font: inherit;
+}
+.hint {
+  margin-top: 13px;
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
   line-height: 1.5;
 }
-
-.notice-count {
-  margin-top: 6px;
-  text-align: right;
+.submit-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  margin-top: 24px;
 }
-
+.submit-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 19px;
+  border-radius: 14px;
+  background: var(--blue, #076be5);
+  color: white;
+  font-weight: 650;
+  box-shadow: 0 6px 16px rgba(7, 107, 229, 0.2);
+  transition:
+    transform 0.12s ease,
+    background 0.15s ease,
+    opacity 0.15s ease;
+}
+.submit-button:hover:not(:disabled) {
+  background: #075cc4;
+}
+.submit-button:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.submit-button:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+.button-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+.room-context {
+  display: grid;
+  gap: 4px;
+}
+.room-context strong {
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.room-select-wrap {
+  margin-left: auto;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .confirm-notice {
   display: flex;
   gap: 12px;
   padding: 16px 0;
-  font-size: 17px;
+  font-size: 1.0625rem;
   line-height: 1.6;
 }
-
-.confirm-notice i {
+.confirm-notice svg {
   color: var(--blue);
-  font-size: 20px;
-  margin-top: 2px;
-  flex-shrink: 0;
+  flex: none;
+  margin-top: 3px;
 }
-
 .confirm-notice p {
   flex: 1;
-  word-break: break-word;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-
-.call-btn-wrap {
-  padding: 24px 16px;
-}
-
-.call-btn {
-  width: 100%;
-  min-height: 52px;
-  font-size: 18px;
-  border-radius: 14px;
-}
-
 .confirm-body {
   padding-top: 8px;
 }
-
 .confirm-student {
   display: flex;
   align-items: center;
@@ -414,25 +545,90 @@ function isDismissDelayValid(): boolean {
   gap: 10px;
   padding: 20px;
 }
-
 .confirm-name {
-  font-size: 28px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 1.75rem;
   font-weight: 700;
   letter-spacing: -0.02em;
 }
-
 .confirm-rows {
   border-top: 1px solid var(--separator);
 }
-
 .confirm-row {
   display: flex;
   justify-content: space-between;
+  gap: 20px;
   padding: 12px 0;
-  font-size: 16px;
+  font-size: 1rem;
 }
-
+.confirm-row > span:last-child {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 .confirm-label {
+  flex: none;
   color: var(--text-tertiary);
+}
+@media (max-width: 760px) {
+  .call-page {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 0 0 24px;
+  }
+  .compose-card {
+    width: 100%;
+    padding: 20px;
+    border-radius: 20px;
+  }
+  .compose-head {
+    margin-bottom: 19px;
+  }
+  .submit-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+  .submit-row .submit-button {
+    width: 100%;
+    min-height: 50px;
+    border-radius: 15px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mode-option,
+  .submit-button {
+    transition: none;
+  }
+  .button-spinner {
+    animation: none;
+  }
+}
+.detail-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.detail-grid {
+  grid-template-columns: 1fr;
+}
+.detail-item {
+  justify-content: space-between;
+}
+.detail-item > label {
+  font-size: 0.92rem;
+  color: var(--text-secondary);
+}
+.submit-button {
+  width: 100%;
+}
+.room-select-wrap {
+  max-width: 75%;
+}
+.room-select-wrap[data-state="open"] { border-color: var(--blue); }
+.field-block {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 </style>

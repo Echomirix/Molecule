@@ -13,6 +13,7 @@
     <Compile Include="../player/Services/IPlayerChannel.cs" Link="IPlayerChannel.cs" />
     <Compile Include="../player/Services/PlayerStateMachine.cs" Link="PlayerStateMachine.cs" />
     <Compile Include="../player/Services/PlaybackVolumeBoost.cs" Link="PlaybackVolumeBoost.cs" />
+    <Compile Include="../player/Services/PollingStatusQuery.cs" Link="PollingStatusQuery.cs" />
     <Compile Include="../player/Services/EdgeGec.cs" Link="EdgeGec.cs" />
     <Compile Include="../player/Models/CallItem.cs" Link="CallItem.cs" />
     <Compile Include="../player/Models/PlayerPhase.cs" Link="PlayerPhase.cs" />

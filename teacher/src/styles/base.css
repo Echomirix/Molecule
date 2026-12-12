@@ -1,7 +1,7 @@
 /* ============ 设计令牌(Apple 浅色风格) ============ */
 :root {
     /* 系统色板 */
-    --blue: #0a84ff;
+    --blue: #076be5;
     --green: #34c759;
     --red: #ff3b30;
     --orange: #ff9500;
@@ -10,24 +10,24 @@
     --gray-3: #c7c7cc;
     --gray-4: #d1d1d6;
     --gray-5: #e5e5ea;
-    --gray-6: #f2f2f7;
+    --gray-6: #f4f6fa;
 
     /* 语义色 */
-    --bg: #f2f2f7; /* 系统分组背景 */
+    --bg: #f4f6fa; /* 系统分组背景 */
     --bg-elevated: #ffffff; /* 卡片/浮层 */
-    --text-primary: #1c1c1e;
-    --text-secondary: #6e6e73;
-    --text-tertiary: #8e8e93;
-    --separator: rgba(60, 60, 67, 0.29);
+    --text-primary: #18202f;
+    --text-secondary: #566175;
+    --text-tertiary: #667287;
+    --separator: rgba(41, 58, 83, 0.12);
     --fill: rgba(120, 120, 128, 0.12);
 
     /* 圆角 */
-    --radius-lg: 16px;
-    --radius-md: 12px;
+    --radius-lg: 20px;
+    --radius-md: 13px;
     --radius-sm: 10px;
 
     /* 阴影(轻,用于浮层) */
-    --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.04);
+    --shadow-card: 0 1px 3px #16294a08, 0 4px 18px #16294a04, 0 0 0 1px #16294a08;
     --shadow-sheet: 0 -4px 24px rgba(0, 0, 0, 0.12);
 
     /* 弹簧动效(Apple:临界阻尼默认,动量交互才加回弹) */
@@ -35,10 +35,10 @@
     --spring-damped: cubic-bezier(0.32, 0.72, 0, 1); /* 临界阻尼,无回弹 */
 
     /* 毛玻璃 */
-    --material: rgba(255, 255, 255, 0.72);
+    --material: rgba(255, 255, 255, 0.86);
 
     font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
-    font-size: 16px;
+    font-size: 100%;
     line-height: 1.45;
     color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
@@ -85,7 +85,7 @@ a {
 
 /* 大标题:负字距 */
 .display {
-    font-size: 34px;
+    font-size: clamp(1.8rem, 3vw, 2.15rem);
     font-weight: 700;
     line-height: 1.1;
     letter-spacing: -0.02em;
@@ -99,7 +99,7 @@ a {
 
 /* 正文:正字距略开 */
 .caption {
-    font-size: 13px;
+    font-size: .8125rem;
     color: var(--text-tertiary);
     letter-spacing: 0.01em;
 }
@@ -115,7 +115,7 @@ a {
     min-height: 44px;
     padding: 0 20px;
     border-radius: var(--radius-md);
-    font-size: 17px;
+    font-size: 1rem;
     font-weight: 600;
     transition: transform 100ms ease-out, opacity 100ms ease-out;
     user-select: none;
@@ -184,9 +184,10 @@ a {
     min-height: 44px;
     padding: 10px 14px;
     border-radius: var(--radius-sm);
-    border: 1px solid var(--gray-4);
-    background: var(--bg-elevated);
-    font-size: 17px;
+    border: 1px solid var(--separator);
+    background: #f6f8fb;
+    min-width: 0;
+    font-size: 1rem;
     outline: none;
     transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
 }
@@ -197,7 +198,7 @@ a {
 }
 
 .field::placeholder {
-    color: var(--gray-2);
+    color: #828b99;
 }
 
 /* 毛玻璃工具栏/导航 */
@@ -210,7 +211,7 @@ a {
 /* 分隔标题 */
 .section-label {
     padding: 16px 16px 8px;
-    font-size: 13px;
+    font-size: .8125rem;
     color: var(--text-tertiary);
     text-transform: uppercase;
     letter-spacing: 0.02em;
@@ -225,9 +226,80 @@ a {
     opacity: 0;
 }
 
+:root { font-optical-sizing: auto; }
+button, input, select, textarea { touch-action: manipulation; }
+button { transition: background-color 140ms ease, color 140ms ease, transform 150ms ease-out; }
+button:enabled:active { transform: scale(.97); transition-duration: 75ms; }
+button:disabled { cursor: not-allowed; }
+:focus-visible { outline: 3px solid #0875eb77; outline-offset: 3px; }
+.lucide { flex: none; stroke-width: 1.9; vertical-align: middle; }
+.btn-primary:enabled:hover { background-color: #005ecb; }
+.btn-secondary:enabled:hover { background-color: #e3eaf4; }
+.btn-danger { background: #ce3038; }
+.field:focus { background: white; }
+.field:disabled { opacity: .65; }
+.spin { animation: ui-spin .9s linear infinite; }
+@keyframes ui-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) {
-    * {
-        transition-duration: 0.01ms !important;
-        animation-duration: 0.01ms !important;
+    *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
     }
+    button:enabled:active { transform: none; opacity: .76; }
 }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    :root { --material: white; --separator: #a9b0bc; }
+    .material, .teacher-bar, .modal-sheet, .toast { backdrop-filter: none !important; }
+}
+@media (prefers-contrast: more) {
+    :root { --text-secondary: #283243; --text-tertiary: #374354; --blue: #004fab; }
+    .card, .group, .material, .field, .modal-sheet { outline: 1px solid #6c7888; }
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .sidebar, .mobile-nav, .topbar, .toast, .tabbar, .teacher-bar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: white !important;
+  }
+  .toast { color: #18202f !important; }
+}
+
+/* Reka 弹层挂到 body，菜单样式不依赖调用组件的作用域。 */
+.picker-menu {
+  width: var(--reka-combobox-trigger-width);
+  max-height: min(16rem, var(--reka-combobox-content-available-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: white;
+  border: 1px solid var(--separator);
+  border-radius: 15px;
+  padding: 5px;
+  z-index: 90;
+  box-shadow: 0 8px 28px #1428491f;
+}
+.picker-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.65rem 0.75rem;
+  gap: 0.5rem;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+  border-radius: 10px;
+  cursor: pointer;
+  outline: none;
+}
+.picker-option[data-highlighted], .picker-option[data-state="checked"] {
+  background: #eaf3ff;
+  color: var(--blue);
+}
+
+.picker-menu.room-menu {
+  width: max(13rem, var(--reka-select-trigger-width));
+  max-width: calc(100vw - 24px);
+  max-height: min(16rem, var(--reka-select-content-available-height));
+}
+.picker-menu [data-reka-combobox-viewport],
+.picker-menu [data-reka-select-viewport] { max-height: inherit; }

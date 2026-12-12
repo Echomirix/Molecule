@@ -4,6 +4,8 @@ import {HttpError, requireClassroomAccess, requireTeacher} from '../middleware.j
 import {cancelCall, createCall, getCall, listCalls, listQueue, requeueCall} from '../services/calls.js';
 import {isOnline} from '../services/presence.js';
 import type {CallKind, CallStatus} from '../types.js';
+import {getClassroomStatus} from '../services/classrooms.js';
+import {hasQueuePush} from '../broadcast.js';
 
 export const callsRouter = new Hono<AppEnv>();
 callsRouter.use(requireTeacher);
@@ -69,7 +71,8 @@ callsRouter.get('/queue', async (c) => {
     const classid = c.req.query('classid') ?? '';
     if (!classid) throw new HttpError(400, '缺少教室');
     await requireClassroomAccess(c, classid);
-    return c.json({items: await listQueue(classid)});
+    const [items, classroomStatus] = await Promise.all([listQueue(classid), getClassroomStatus(classid)]);
+    return c.json({items, classroom_status: classroomStatus, websocket: hasQueuePush()});
 });
 
 /** GET /api/calls — 队列/历史分页查询 */

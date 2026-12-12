@@ -192,6 +192,45 @@ check('TEXT PRIMARY KEY 允许 NULL —— 应用层必须自己传 id', () => {
     return `自增得到 id=${auto.id}`;
 });
 
+check('热路径索引覆盖过期、租约回收和撤销增量查询', () => {
+    db.prepare('INSERT INTO classrooms (classid, name) VALUES (?, ?)').run('c-index', '索引验证教室');
+    const call = db.prepare(`INSERT INTO calls
+        (classid, status, created_at, cancelled_at, expired_at, playback_heartbeat_at)
+        VALUES (?, ?, ?, ?, ?, ?)`);
+    for (let i = 0; i < 2000; i++) {
+        const status = i % 100 === 0 ? 'queued' : i % 101 === 0 ? 'playing'
+            : i % 30 === 0 ? 'cancelled' : i % 31 === 0 ? 'expired' : 'played';
+        const timestamp = new Date(Date.UTC(2020, 0, 1) + i * 86_400_000).toISOString();
+        call.run('c-index', status, timestamp, status === 'cancelled' ? timestamp : null,
+            status === 'expired' ? timestamp : null, status === 'playing' ? timestamp : null);
+    }
+    db.exec('ANALYZE');
+    const plans = [
+        ['过期扫描', `UPDATE calls SET status = 'expired', expired_at = ?2
+             WHERE status IN ('queued', 'playing') AND created_at < ?1 RETURNING *`,
+        ['2027-01-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z'], 'idx_calls_active_created'],
+        ['租约回收', `UPDATE calls SET status = 'queued'
+             WHERE status = 'playing' AND created_at >= ?2
+               AND COALESCE(playback_heartbeat_at, playback_started_at) < ?1 RETURNING *`,
+        ['2027-01-01T00:00:00.000Z', '2020-01-01T00:00:00.000Z'], 'idx_calls_playing_created'],
+        ['撤销增量', `SELECT id FROM calls
+             WHERE classid = ?1 AND status IN ('cancelled', 'expired')
+               AND COALESCE(cancelled_at, expired_at) > ?2
+             ORDER BY COALESCE(cancelled_at, expired_at) DESC`,
+        ['c-index', '2020-01-01T00:00:00.000Z'], 'idx_calls_recent_terminal'],
+    ];
+    for (const [label, sql, params, index] of plans) {
+        const details = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...params).map((row) => row.detail);
+        if (!details.some((detail) => detail.includes(index))) {
+            throw new Error(`${label} 未使用 ${index}: ${details.join(' | ')}`);
+        }
+        console.log(`        ${label}: ${details.join(' | ')}`);
+    }
+    eq(db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='index' AND name='idx_classrooms_last_seen'").get().n,
+        0, '不保留高频 last_seen_at 写索引');
+    return '三个热查询均使用部分索引，last_seen_at 心跳不再改写索引';
+});
+
 console.log('');
 console.log(`通过 ${passed} 项${failures.length ? `,失败 ${failures.length} 项` : ''}`);
 if (failures.length) {

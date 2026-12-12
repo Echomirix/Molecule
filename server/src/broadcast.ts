@@ -50,6 +50,10 @@ export function setBroadcaster(b: Broadcaster | null): void {
     current = b ?? noopBroadcaster;
 }
 
+export function hasQueuePush(): boolean {
+    return current !== noopBroadcaster;
+}
+
 export function broadcastCallCreated(call: CallRow): void {
     current.callCreated(call);
 }

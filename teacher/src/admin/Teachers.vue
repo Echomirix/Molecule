@@ -1,11 +1,13 @@
 <script lang="ts" setup>
 import {computed, onMounted, ref} from 'vue';
+import {Plus, Search, ToggleLeft, ToggleRight, LoaderCircle, Monitor, QrCode, Smartphone, Pencil, Trash2, X, Check, Copy, CircleAlert, UserRound} from '@lucide/vue';
 import {api} from '../lib/api';
 import {bindCodeQrSvg} from '../lib/bind-qr';
 import {copyText} from '../lib/clipboard';
 import {toast} from '../lib/toast';
 import Modal from '../components/Modal.vue';
 import {runPending} from '../lib/pending';
+import {SwitchRoot, SwitchThumb} from 'reka-ui';
 
 interface Teacher {
   id: string;
@@ -16,11 +18,24 @@ interface Teacher {
   created_at: string;
 }
 
+function deviceName(ua: string | null) {
+  if (!ua) return '未记录浏览器信息';
+  const system = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android'
+    : /Windows/.test(ua) ? 'Windows' : /Macintosh/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
+  const browser = /MicroMessenger/.test(ua) ? '微信' : /Edg(A|iOS)?\//.test(ua) ? 'Edge'
+    : /Firefox|FxiOS/.test(ua) ? 'Firefox' : /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : '';
+  return [system, browser].filter(Boolean).join(' · ') || '其他设备';
+}
+
+function deviceTime(value: string | null) {
+  return value ? new Date(value).toLocaleString('zh-CN', {hour12: false}) : '暂无记录';
+}
+
 interface Device {
   id: number;
   token_prefix: string;
   device_info: string | null;
-  last_used_at: string;
+  last_used_at: string | null;
   created_at: string;
 }
 
@@ -31,6 +46,11 @@ interface Classroom {
 }
 
 const teachers = ref<Teacher[]>([]);
+const searchQuery = ref('');
+const filteredTeachers = computed(() => {
+  const query = searchQuery.value.trim().toLocaleLowerCase();
+  return query ? teachers.value.filter(t => t.name.toLocaleLowerCase().includes(query)) : teachers.value;
+});
 const classrooms = ref<Classroom[]>([]);
 const loading = ref(true);
 
@@ -273,7 +293,7 @@ function openCreate() {
 }
 
 function openEdit(t: Teacher) {
-  current.value = t;
+  current.value = {...t};
   formName.value = t.name;
   showEdit.value = true;
 }
@@ -293,75 +313,126 @@ function openBindCode(t: Teacher) {
 <template>
   <div>
     <div class="toolbar">
-      <input class="field search" placeholder="搜索教师…" type="search"/>
+      <label class="search-field">
+        <Search :size="17" />
+        <input v-model="searchQuery" placeholder="搜索教师姓名" type="search" />
+        <button v-if="searchQuery" aria-label="清除搜索" @click="searchQuery = ''"><X :size="15" /></button>
+      </label>
       <button class="btn btn-primary" @click="openCreate">
-        <i class="fa-solid fa-plus"/> 新增教师
+        <Plus :size="17" />
+        新增教师
       </button>
     </div>
 
     <div v-if="loading" class="empty">加载中…</div>
-    <div v-else-if="teachers.length === 0" class="empty">暂无教师</div>
+    <div v-else-if="!filteredTeachers.length" class="empty-state">
+      <span class="empty-icon"><UserRound :size="23" /></span>
+      <strong>{{ searchQuery ? '没有匹配的教师' : '暂无教师账号' }}</strong>
+      <span>{{ searchQuery ? '试试其他姓名关键词' : '添加教师后，可管理教室授权和绑定设备。' }}</span>
+      <button v-if="!searchQuery" class="btn btn-primary" @click="openCreate">
+        <Plus :size="17" />
+        新增教师
+      </button>
+    </div>
     <div v-else class="list">
-      <div v-for="t in teachers" :key="t.id" class="card item">
+      <article v-for="t in filteredTeachers" :key="t.id" class="teacher-card">
         <div class="item-main">
-          <div class="avatar">{{ t.name.slice(0, 1) }}</div>
+          <div class="avatar">{{ t.name.slice(0, 1) || '教' }}</div>
           <div class="item-info">
             <div class="item-name">
               {{ t.name }}
-              <span v-if="t.disabled" class="badge badge-off">已禁用</span>
+              <span :class="t.disabled ? 'account-disabled' : 'account-enabled'" class="account-state">
+                <span />
+                {{ t.disabled ? '已停用' : '正常' }}
+              </span>
             </div>
-            <div class="item-meta">{{ t.classroom_count }} 间教室 · {{ t.device_count }} 台设备</div>
+            <div class="item-meta">
+              <span>
+                <Monitor :size="14" />
+                {{ t.classroom_count }} 间教室
+              </span>
+              <span>
+                <Smartphone :size="14" />
+                {{ t.device_count }} 台设备
+              </span>
+            </div>
           </div>
         </div>
         <div class="item-actions">
-          <button :disabled="disabling.has(t.id)" :title="disabling.has(t.id) ? '处理中…' : (t.disabled ? '启用' : '禁用')" class="icon-btn" @click="toggleDisable(t)">
-            <i :class="`fa-solid ${disabling.has(t.id) ? 'fa-spinner fa-spin' : (t.disabled ? 'fa-toggle-off' : 'fa-toggle-on')}`"
-               :style="t.disabled ? '' : 'color: var(--green)'"/>
+          <button
+            :disabled="disabling.has(t.id)"
+            :title="t.disabled ? '启用账号' : '停用账号'"
+            class="icon-btn toggle-action"
+            @click="toggleDisable(t)">
+            <LoaderCircle v-if="disabling.has(t.id)" class="spin" :size="17" />
+            <component :is="t.disabled ? ToggleLeft : ToggleRight" v-else :size="19" />
           </button>
-          <button class="icon-btn" title="授权教室" @click="openAuthorize(t)"><i class="fa-solid fa-chalkboard"/>
-          </button>
-          <button class="icon-btn" title="绑定码" @click="openBindCode(t)"><i class="fa-solid fa-qrcode"/></button>
-          <button class="icon-btn" title="设备" @click="openDevices(t)"><i class="fa-solid fa-mobile-screen"/></button>
-          <button class="icon-btn" title="编辑" @click="openEdit(t)"><i class="fa-solid fa-pen"/></button>
-          <button class="icon-btn danger" title="删除" @click="openDelete(t)"><i class="fa-solid fa-trash"/></button>
+          <button class="icon-btn" title="授权教室" @click="openAuthorize(t)"><Monitor :size="17" /></button>
+          <button class="icon-btn" title="生成绑定码" @click="openBindCode(t)"><QrCode :size="17" /></button>
+          <button class="icon-btn" title="查看设备" @click="openDevices(t)"><Smartphone :size="17" /></button>
+          <button class="icon-btn" title="编辑教师" @click="openEdit(t)"><Pencil :size="16" /></button>
+          <button class="icon-btn danger" title="删除教师" @click="openDelete(t)"><Trash2 :size="16" /></button>
         </div>
-      </div>
+      </article>
     </div>
 
     <!-- 创建 -->
     <Modal v-model="showCreate" :busy="creating" title="新增教师">
-      <input v-model="formName" :disabled="creating" class="field" placeholder="教师姓名"/>
+      <label class="form-label">
+        教师姓名
+        <input v-model="formName" :disabled="creating" class="field" placeholder="例如：张老师" maxlength="80" />
+      </label>
       <template #footer>
         <button :disabled="creating" class="btn btn-secondary" @click="showCreate = false">取消</button>
-        <button :disabled="creating || !formName.trim()" class="btn btn-primary" @click="doCreate">{{ creating ? '创建中…' : '创建' }}</button>
+        <button :disabled="creating || !formName.trim()" class="btn btn-primary" @click="doCreate">
+          {{ creating ? '创建中…' : '创建' }}
+        </button>
       </template>
     </Modal>
 
     <!-- 编辑 -->
     <Modal v-model="showEdit" :busy="editing" title="编辑教师">
-      <input v-model="formName" :disabled="editing" class="field" placeholder="教师姓名"/>
-      <div :aria-disabled="editing" class="switch-row" @click="toggleCurrentDisabled">
+      <label class="form-label">
+        教师姓名
+        <input v-model="formName" :disabled="editing" class="field" placeholder="教师姓名" maxlength="80" />
+      </label>
+      <div class="switch-row">
         <div>
-          <div class="switch-label">停用账号</div>
-          <div class="switch-desc">停用后该教师所有设备立即退出</div>
+          <div class="switch-label">启用教师账号</div>
+          <div class="switch-desc">停用后该教师的所有设备会立即退出</div>
         </div>
-        <div :class="{ on: !current!.disabled }" class="switch">
-          <div class="knob"/>
-        </div>
+        <SwitchRoot
+          :model-value="!current!.disabled"
+          :disabled="editing"
+          aria-label="教师账号启用状态"
+          class="account-switch"
+          @update:model-value="toggleCurrentDisabled">
+          <SwitchThumb class="account-switch-thumb" />
+        </SwitchRoot>
+        <span class="switch-value">{{ current?.disabled ? '已停用' : '已启用' }}</span>
       </div>
       <template #footer>
         <button :disabled="editing" class="btn btn-secondary" @click="showEdit = false">取消</button>
-        <button :disabled="editing || !formName.trim()" class="btn btn-primary" @click="doEdit">{{ editing ? '保存中…' : '保存' }}</button>
+        <button :disabled="editing || !formName.trim()" class="btn btn-primary" @click="doEdit">
+          {{ editing ? '保存中…' : '保存修改' }}
+        </button>
       </template>
     </Modal>
 
     <!-- 删除确认 -->
     <Modal v-model="showDelete" :busy="deleting" title="删除教师">
-      <p style="color: var(--text-secondary)">确定删除教师「{{ current?.name }}」吗?</p>
-      <p class="caption" style="margin-top: 8px">历史呼叫记录将保留,但无法关联教师详情。</p>
+      <div class="delete-warning">
+        <CircleAlert :size="19" />
+        <div>
+          <strong>确定删除「{{ current?.name }}」？</strong>
+          <p>历史呼叫记录会保留，但将无法关联教师账号。</p>
+        </div>
+      </div>
       <template #footer>
         <button :disabled="deleting" class="btn btn-secondary" @click="showDelete = false">取消</button>
-        <button :disabled="deleting" class="btn btn-danger" @click="doDelete">{{ deleting ? '删除中…' : '删除' }}</button>
+        <button :disabled="deleting" class="btn btn-danger" @click="doDelete">
+          {{ deleting ? '删除中…' : '删除' }}
+        </button>
       </template>
     </Modal>
 
@@ -369,16 +440,22 @@ function openBindCode(t: Teacher) {
     <Modal v-model="showBindCode" :busy="generatingBindCode" title="生成绑定码">
       <p class="caption" style="margin-bottom: 12px">为教师「{{ current?.name }}」生成一次性绑定码(5 分钟有效)</p>
       <button :disabled="generatingBindCode" class="btn btn-primary" style="width: 100%" @click="doGenBindCode">
-        <i class="fa-solid fa-qrcode"/> {{ generatingBindCode ? '生成中…' : '生成绑定码' }}
+        <QrCode :size="17" />
+        {{ generatingBindCode ? '生成中…' : '生成绑定码' }}
       </button>
       <div v-if="bindCode" class="bindcode-box">
-        <img :src="bindCodeQr" class="bindcode-qr" width="246" height="246" alt="教师身份绑定二维码"/>
+        <img :src="bindCodeQr" class="bindcode-qr" width="246" height="246" alt="教师身份绑定二维码" />
         <p class="caption">教师打开绑定页，选择「扫码绑定」扫描此码。一次性使用，5 分钟内有效。</p>
         <code class="bindcode">{{ bindCode }}</code>
-        <button class="btn btn-secondary" style="margin-top: 12px" @click="copyBindCode">复制绑定码</button>
+        <button class="btn btn-secondary" style="margin-top: 12px" @click="copyBindCode">
+          <Copy :size="16" />
+          复制绑定码
+        </button>
       </div>
       <template #footer>
-        <button :disabled="generatingBindCode" class="btn btn-secondary" @click="showBindCode = false">{{ generatingBindCode ? '生成中…' : '关闭' }}</button>
+        <button :disabled="generatingBindCode" class="btn btn-secondary" @click="showBindCode = false">
+          {{ generatingBindCode ? '生成中…' : '关闭' }}
+        </button>
       </template>
     </Modal>
 
@@ -387,21 +464,40 @@ function openBindCode(t: Teacher) {
       <div v-if="devicesLoading" class="empty">加载设备中…</div>
       <div v-else-if="devicesError" class="empty">
         {{ devicesError }}
-        <button class="btn btn-secondary" style="margin-top: 12px" @click="current && openDevices(current)">重试</button>
+        <button class="btn btn-secondary" style="margin-top: 12px" @click="current && openDevices(current)">
+          重试
+        </button>
       </div>
       <div v-else-if="devices.length === 0" class="empty">暂无绑定设备</div>
       <div v-else class="group">
         <div v-for="d in devices" :key="d.id" class="row" style="justify-content: space-between">
           <div class="device-info">
-            <div class="item-name">{{ d.device_info || '未知设备' }}</div>
-            <div class="item-meta">token {{ d.token_prefix }}…</div>
+            <div class="item-name">{{ deviceName(d.device_info) }}</div>
+            <div class="device-time">绑定时间　{{ deviceTime(d.created_at) }}</div>
+            <div class="device-time">最近使用　{{ deviceTime(d.last_used_at) }}</div>
+            <details v-if="d.device_info" class="device-ua">
+              <summary>查看 User-Agent</summary>
+              <code>{{ d.device_info }}</code>
+            </details>
+            <div class="device-time">设备编号　{{ d.id }}</div>
           </div>
-          <button :disabled="revoking || devicesLoading" class="btn btn-secondary device-revoke" style="min-height: 32px; padding: 0 12px" @click="revokeDevice(d)">{{ revoking ? '处理中…' : '吊销' }}
+          <button
+            :disabled="revoking || devicesLoading"
+            class="btn btn-secondary device-revoke"
+            style="min-height: 32px; padding: 0 12px"
+            @click="revokeDevice(d)">
+            {{ revoking ? '处理中…' : '吊销' }}
           </button>
         </div>
       </div>
       <template #footer>
-        <button v-if="devices.length > 0" :disabled="revoking || devicesLoading" class="btn btn-danger" @click="revokeAll">{{ revoking ? '处理中…' : '吊销全部' }}</button>
+        <button
+          v-if="devices.length > 0"
+          :disabled="revoking || devicesLoading"
+          class="btn btn-danger"
+          @click="revokeAll">
+          {{ revoking ? '处理中…' : '吊销全部' }}
+        </button>
         <button :disabled="revoking" class="btn btn-secondary" @click="showDevices = false">关闭</button>
       </template>
     </Modal>
@@ -411,7 +507,9 @@ function openBindCode(t: Teacher) {
       <div v-if="authorizeLoading" class="empty">加载授权信息中…</div>
       <div v-else-if="authorizeLoadError" class="empty">
         {{ authorizeLoadError }}
-        <button class="btn btn-secondary" style="margin-top: 12px" @click="current && openAuthorize(current)">重试</button>
+        <button class="btn btn-secondary" style="margin-top: 12px" @click="current && openAuthorize(current)">
+          重试
+        </button>
       </div>
       <template v-else>
         <p class="caption" style="margin-bottom: 12px">
@@ -422,18 +520,28 @@ function openBindCode(t: Teacher) {
         </div>
         <div v-else class="group">
           <label v-for="c in classrooms" :key="c.classid" class="row" style="cursor: pointer">
-            <input v-model="authorizeIds" :disabled="authorizing" :value="c.classid" class="checkbox" type="checkbox"/>
+            <input
+              v-model="authorizeIds"
+              :disabled="authorizing"
+              :value="c.classid"
+              class="checkbox"
+              type="checkbox" />
             <div class="classroom-info">
               <div class="item-name">{{ c.name || '未命名教室' }}</div>
               <div class="item-meta classid">{{ c.classid }}</div>
             </div>
-            <span :class="{ on: c.online }" class="dot"/>
+            <span :class="{ on: c.online }" class="dot" />
           </label>
         </div>
       </template>
       <template #footer>
         <button :disabled="authorizing" class="btn btn-secondary" @click="showAuthorize = false">取消</button>
-        <button :disabled="authorizing || authorizeLoading || !!authorizeLoadError" class="btn btn-primary" @click="doAuthorize">{{ authorizing ? '保存中…' : '保存授权' }}</button>
+        <button
+          :disabled="authorizing || authorizeLoading || !!authorizeLoadError"
+          class="btn btn-primary"
+          @click="doAuthorize">
+          {{ authorizing ? '保存中…' : '保存授权' }}
+        </button>
       </template>
     </Modal>
   </div>
@@ -442,236 +550,415 @@ function openBindCode(t: Teacher) {
 <style scoped>
 .toolbar {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 12px;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
 }
-
-.search {
-  max-width: 240px;
-  min-width: 0;
-  flex: 1 1 160px;
-}
-
-.toolbar .btn,
-.device-revoke {
-  flex-shrink: 0;
-}
-
-.list {
+.search-field {
+  height: 46px;
+  max-width: 420px;
+  min-width: 180px;
+  flex: 1;
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  background: #fff;
+  border: 1px solid #e2e9f1;
+  border-radius: 14px;
+  color: var(--text-tertiary);
+  box-shadow: 0 2px 7px #233a5505;
 }
-
-.item {
+.search-field:focus-within {
+  border-color: var(--text-tertiary);
+  box-shadow: 0 0 0 3px #1474e516;
+}
+.search-field input {
+  min-width: 0;
+  flex: 1;
+  outline: 0;
+  border: 0;
+  background: transparent;
+  color: #25364e;
+  font: inherit;
+  font-size: 0.875rem;
+}
+.search-field input::placeholder {
+  color: #a0aaba;
+}
+.search-field button {
+  display: grid;
+  place-items: center;
+  color: var(--text-tertiary);
+}
+.list {
+  display: grid;
+  gap: 11px;
+}
+.teacher-card {
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 14px 16px;
-  gap: 12px;
+  gap: 18px;
+  padding: 17px 18px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #e8edf4;
+  border-radius: 17px;
+  box-shadow: 0 4px 15px #20365106;
+  transition:
+    box-shadow 0.16s ease,
+    border-color 0.16s ease;
 }
-
+.teacher-card:hover {
+  border-color: #dbe5f1;
+  box-shadow: 0 8px 22px #2036510d;
+}
 .item-main {
   display: flex;
-  flex: 1;
-  min-width: 0;
   align-items: center;
-  gap: 12px;
-}
-
-.item-info,
-.device-info,
-.classroom-info {
   flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  gap: 13px;
 }
-
 .avatar {
-  flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: var(--fill);
-  color: var(--blue);
-  font-size: 18px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  width: 46px;
+  height: 46px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 15px;
+  background: linear-gradient(145deg, #edf4ff, #e3edfc);
+  color: #1769c8;
+  font-size: 1.1875rem;
+  font-weight: 650;
 }
-
-.item-name {
-  font-weight: 600;
-  display: flex;
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
-  align-items: center;
+.item-info {
+  min-width: 0;
+  display: grid;
   gap: 8px;
 }
-
-.classid {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  word-break: break-all;
+.item-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  overflow-wrap: anywhere;
+  color: #26374e;
+  font-weight: 630;
+  font-size: 0.9375rem;
 }
-
-.item-meta {
-  font-size: 13px;
+.account-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 99px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.account-state > span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.account-enabled {
+  background: #eaf7f0;
+  color: #32815c;
+}
+.account-disabled {
+  background: #f1f3f6;
   color: var(--text-tertiary);
-  margin-top: 2px;
 }
-
+.item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  color: var(--text-tertiary);
+  font-size: 0.75rem;
+}
+.item-meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
 .item-actions {
   display: flex;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  max-width: 100%;
-  gap: 4px;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid #edf0f5;
 }
-
 .icon-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 50%;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  color: #718097;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    transform 0.12s ease;
+}
+.icon-btn:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.device-time, .device-ua {
+  font-size: .8125rem;
+  line-height: 1.6;
+  margin-top: .32rem;
+  color: var(--text-secondary);
+}
+.device-ua summary { color: var(--blue); cursor: pointer; }
+.device-ua code { display: block; margin-top: .4rem; font-size: .75rem; overflow-wrap: anywhere; }
+.icon-btn:hover {
+  background: #edf3fc;
+  color: #1d5fae;
+}
+.icon-btn:active {
+  transform: scale(0.94);
+}
+.icon-btn.danger:hover {
+  background: #fff0ef;
+  color: #c5544b;
+}
+.toggle-action {
+  color: #7d8a9c;
+}
+.toggle-action:has(svg.lucide-toggle-right) {
+  color: #26845c;
+}
+.spin {
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.empty-state {
+  min-height: 260px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: var(--text-secondary);
-  transition: background 120ms ease-out;
-}
-
-.icon-btn:hover {
-  background: var(--fill);
-}
-
-.icon-btn.danger {
-  color: var(--red);
-}
-
-.badge {
-  flex-shrink: 0;
-  white-space: nowrap;
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-
-.badge-off {
-  background: rgba(255, 59, 48, 0.12);
-  color: var(--red);
-}
-
-.empty {
+  gap: 9px;
+  padding: 30px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px dashed #dbe4ef;
+  border-radius: 20px;
   text-align: center;
-  color: var(--text-tertiary);
-  padding: 40px;
 }
-
-.switch-row {
+.empty-state strong {
+  font-size: 0.9375rem;
+  color: #34445a;
+}
+.empty-state > span:not(.empty-icon) {
+  color: var(--text-tertiary);
+  font-size: 0.8125rem;
+}
+.empty-icon {
+  width: 48px;
+  height: 48px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 5px;
+  background: #edf4ff;
+  color: #3378cc;
+  border-radius: 16px;
+}
+.form-label {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: #738197;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.form-label .field {
+  font-weight: 450;
+}
+.item .switch-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-top: 16px;
+  gap: 13px;
+  padding: 15px 0;
+  border-top: 1px solid #edf0f5;
 }
-
-.switch-label {
-  font-size: 17px;
-}
-
-.switch-desc {
-  font-size: 13px;
+.item .switch-value {
+  margin-left: auto;
   color: var(--text-tertiary);
+  font-size: 0.75rem;
 }
-
-.switch {
-  width: 51px;
-  height: 31px;
-  border-radius: 999px;
-  background: var(--gray-4);
-  position: relative;
-  transition: background 200ms ease;
-  flex-shrink: 0;
+.account-switch {
+  width: 43px;
+  height: 25px;
+  flex: none;
+  padding: 3px;
+  background: #c9d1dc;
+  border: 0;
+  border-radius: 99px;
+  display: flex;
+  align-items: center;
+  transition: background 0.18s ease;
 }
-
-.switch.on {
-  background: var(--green);
+.account-switch[data-state='checked'] {
+  background: #2fac70;
 }
-
-.knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 27px;
-  height: 27px;
-  border-radius: 50%;
+.account-switch:disabled {
+  opacity: 0.55;
+}
+.account-switch-thumb {
+  display: block;
+  width: 19px;
+  height: 19px;
   background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-  transition: transform 240ms var(--spring);
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #172a412b;
+  transform: translateX(0);
+  transition: transform 0.18s ease;
 }
-
-.switch.on .knob {
-  transform: translateX(20px);
+.account-switch[data-state='checked'] .account-switch-thumb {
+  transform: translateX(18px);
 }
-
+.delete-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 15px;
+  background: #fff5f2;
+  border: 1px solid #fbe0db;
+  color: #c15b51;
+  border-radius: 14px;
+}
+.delete-warning > div {
+  display: grid;
+  gap: 6px;
+}
+.delete-warning strong {
+  font-size: 0.875rem;
+  color: #743d38;
+}
+.delete-warning p {
+  margin: 0;
+  color: #956c67;
+  font-size: 0.75rem;
+  line-height: 1.55;
+}
 .bindcode-box {
   margin-top: 16px;
   text-align: center;
 }
-
 .bindcode-qr {
   display: block;
   max-width: 100%;
   height: auto;
   margin: 0 auto 12px;
 }
-
-.bindcode-box .caption {
-  margin-bottom: 12px;
-}
-
 .bindcode {
   display: block;
   padding: 14px;
-  background: var(--gray-6);
-  border-radius: var(--radius-sm);
-  font-size: 13px;
-  word-break: break-all;
+  background: #f3f6fa;
+  border-radius: 12px;
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
   font-family: ui-monospace, monospace;
 }
-
+.device-info,
+.classroom-info {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.device-revoke {
+  flex: none;
+}
+.classroom-info {
+  display: grid;
+  gap: 3px;
+}
+.classroom-info .item-name {
+  display: block;
+}
+.classid {
+  font:
+    11px ui-monospace,
+    monospace;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
 .checkbox {
-  flex-shrink: 0;
-  width: 22px;
-  height: 22px;
-  accent-color: var(--blue);
+  flex: none;
+  width: 19px;
+  height: 19px;
+  accent-color: #076be5;
 }
-
 .dot {
-  flex-shrink: 0;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--gray-4);
+  flex: none;
+  width: 8px;
+  height: 8px;
   margin-left: auto;
+  border-radius: 50%;
+  background: #c1c9d3;
 }
-
 .dot.on {
-  background: var(--green);
+  background: #31a66b;
+  box-shadow: 0 0 0 3px #31a66b1c;
 }
-
-@media (max-width: 720px) {
-  .item {
+.empty {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  color: var(--text-tertiary);
+  font-size: 0.8125rem;
+}
+.badge-off {
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: #f1f3f6;
+  color: #7c8796;
+  font-size: 0.75rem;
+}
+@media (max-width: 760px) {
+  .toolbar {
+    align-items: stretch;
     flex-wrap: wrap;
   }
-
+  .search-field {
+    max-width: none;
+    flex-basis: 100%;
+  }
+  .teacher-card {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    padding: 15px;
+  }
   .item-main {
     flex-basis: 100%;
   }
-
   .item-actions {
-    margin-left: auto;
+    justify-content: flex-end;
+    width: 100%;
+    padding: 8px 0 0;
+    border-left: 0;
+    border-top: 1px solid #edf0f5;
+  }
+  .item .switch-row {
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .teacher-card,
+  .icon-btn {
+    transition: none;
+  }
+  .spin {
+    animation-duration: 2s;
   }
 }
 </style>

@@ -7,7 +7,8 @@ const source = readFileSync(new URL('../src/pages/SettingsPage.vue', import.meta
 const script = source.match(/<script[^>]*>([\s\S]*?)<\/script>/)[1].replace(/^import .*;\r?$/gm, '');
 const {outputText} = ts.transpileModule(script, {compilerOptions: {target: ts.ScriptTarget.ES2022}});
 const factory = new Function(
-  'computed', 'onMounted', 'ref', 'api', 'getQueuePollSeconds', 'setQueuePollSeconds',
+  'defineEmits',
+  'computed', 'watch', 'ref', 'api', 'getQueuePollSeconds', 'setQueuePollSeconds',
   'clearAuth', 'currentClassroom', 'setCurrentClassid', 'setTeacher', 'store', 'toast', 'disconnectWs',
   `${outputText}\nreturn {addStudent, addingStudent, newStudentName, showAddStudent, doImport, importingStudents, importText, doRemoveStudent, deletingStudent, deleteTarget, addPreset, addingPreset, presetValue, presetKind};`,
 );
@@ -16,6 +17,7 @@ function setup(api) {
   const classroom = {value: {classid: 'room-1'}};
   const store = {teacher: {classrooms: []}};
   return factory(
+    () => () => {},
     fn => ({get value() { return fn(); }}), () => {}, value => ({value}), api,
     () => 5, () => 5000, () => {}, classroom, () => {}, () => {}, store, () => {}, () => {},
   );
@@ -101,9 +103,9 @@ test('批量导入、添加预设和删除学生在慢请求期间均阻止重�
 });
 
 test('设置表单字段在对应提交期间禁用', () => {
-  assert.match(source, /:disabled="importingStudents" class="field import-area"/);
+  assert.match(source, /:disabled="importingStudents"\s+class="field import-area"/);
   assert.match(source, /:disabled="addingStudent" class="field" placeholder="学生姓名"/);
-  assert.match(source, /:disabled="addingPreset" :placeholder=/);
+  assert.match(source, /:disabled="addingPreset"\s+:placeholder=/);
 });
 
 function controllerFromPage(path, bindings, returned) {
@@ -113,7 +115,7 @@ function controllerFromPage(path, bindings, returned) {
   return new Function(...Object.keys(bindings), `${js}\nreturn ${returned};`)(...Object.values(bindings));
 }
 
-test('队列撤销在刷新结果返回前保持锁定', async () => {
+test('队列撤销需确认，过时的确认无效，提交后锁定到刷新完成', async () => {
   let deleteCount = 0;
   let refreshStarted;
   const refreshing = deferred();
@@ -127,18 +129,25 @@ test('队列撤销在刷新结果返回前保持锁定', async () => {
       if (url.includes('/queue?')) { refreshStarted(); return refreshing.promise; }
       return Promise.resolve(null);
     }, getQueuePollMs: () => 1000, currentClassroom: classroom,
-    store: {teacher: {teacher_id: 'teacher-1'}}, toast: () => {}, connectWs: () => {},
+    store: {teacher: {teacher_id: 'teacher-1'}}, toast: () => {}, connectWs: () => {}, disconnectWs: () => {},
     onWsMessage: () => () => {}, lastSeenText: () => '', playbackStatusText: () => '',
-  }, '{cancel, cancelling, items}');
+  }, '{cancelTarget, confirmCancel, cancelling, items}');
 
-  const first = controller.cancel(c);
-  const duplicate = controller.cancel(c);
+  controller.items.value = [c];
+  controller.cancelTarget.value = {...c, playback_revision: -1};
+  await controller.confirmCancel();
+  assert.equal(controller.cancelTarget.value, null);
+  controller.cancelTarget.value = c;
+  assert.equal(deleteCount, 0);
+  const first = controller.confirmCancel();
+  const duplicate = controller.confirmCancel();
   assert.equal(deleteCount, 1);
   await refreshSignal;
   assert.equal(controller.cancelling.value.has(c.id), true);
-  await controller.cancel(c);
+  assert.equal(controller.cancelTarget.value, null);
+  await controller.confirmCancel();
   assert.equal(deleteCount, 1);
-  refreshing.resolve({items: []});
+  refreshing.resolve({items: [], classroom_status: {online: true}});
   await Promise.all([first, duplicate]);
   assert.equal(controller.cancelling.value.has(c.id), false);
 });
@@ -154,7 +163,7 @@ test('撤销成功但队列刷新失败时，已撤销条目仍从列表移除',
       if (url.includes('/queue?')) { queueLoads++; return Promise.reject(new Error('503')); }
       return Promise.resolve(null);
     }, getQueuePollMs: () => 1000, currentClassroom: classroom,
-    store: {teacher: {teacher_id: 'teacher-1'}}, toast: () => {}, connectWs: () => {},
+    store: {teacher: {teacher_id: 'teacher-1'}}, toast: () => {}, connectWs: () => {}, disconnectWs: () => {},
     onWsMessage: () => () => {}, lastSeenText: () => '', playbackStatusText: () => '',
   }, '{cancel, cancelling, items}');
   controller.items.value = [c];
@@ -178,10 +187,10 @@ test('旧版本的迟到轮询隐藏，同一呼叫重播的新版本仍可显�
     onBeforeUnmount: () => {}, onMounted: () => {}, ref: value => ({value}), watch: () => {},
     api: (url, options = {}) => {
       if (options.method === 'DELETE') { deleteCount++; return Promise.resolve({}); }
-      if (url.includes('/queue?')) return Promise.resolve({items: queueResponses.shift() ?? []});
+      if (url.includes('/queue?')) return Promise.resolve({items: queueResponses.shift() ?? [], classroom_status: {online: true}});
       return Promise.resolve(null);
     }, getQueuePollMs: () => 1000, currentClassroom: classroom,
-    store: {teacher: {teacher_id: 'teacher-1'}}, toast: () => {}, connectWs: () => {},
+    store: {teacher: {teacher_id: 'teacher-1'}}, toast: () => {}, connectWs: () => {}, disconnectWs: () => {},
     onWsMessage: () => () => {}, lastSeenText: () => '', playbackStatusText: () => '',
   }, '{cancel, items, load}');
 
@@ -198,6 +207,35 @@ test('旧版本的迟到轮询隐藏，同一呼叫重播的新版本仍可显�
   await controller.cancel(replayedCall);
   assert.equal(deleteCount, 2, '更高 revision 的重播仍允许撤销');
   assert.deepEqual(controller.items.value, []);
+});
+
+test('队列与播放器状态由单个请求返回，并发刷新最多补发一次', async () => {
+  const classroom = {value: {classid: 'room-1'}};
+  const queuePage = readFileSync(new URL('../src/pages/QueuePage.vue', import.meta.url), 'utf8');
+  const first = deferred();
+  let queueRequests = 0;
+  let connections = 0;
+  const controller = controllerFromPage('../src/pages/QueuePage.vue', {
+    onBeforeUnmount: () => {}, onMounted: () => {}, ref: value => ({value}), watch: () => {},
+    api: (url) => {
+      queueRequests++;
+      return queueRequests === 1 ? first.promise : Promise.resolve({items: [], websocket: true, classroom_status: {online: false, reason: 'offline'}});
+    }, getQueuePollMs: () => 1000, currentClassroom: classroom,
+    store: {teacher: {teacher_id: 'teacher-1'}}, toast: () => {}, document: {hidden: false},
+    connectWs: () => { connections++; }, disconnectWs: () => {},
+    onWsMessage: () => () => {}, lastSeenText: () => '', playbackStatusText: () => '',
+  }, '{load, playbackStatus}');
+  const initial = controller.load(true);
+  const duplicate = controller.load(false);
+  const skippedPoll = controller.load(true);
+  assert.equal(queueRequests, 1, '并发轮询不堆叠请求');
+  first.resolve({items: [], classroom_status: {online: true, reason: 'idle'}});
+  await Promise.all([initial, duplicate, skippedPoll]);
+  assert.equal(queueRequests, 2, '请求期间收到多次刷新只补发一次');
+  assert.equal(connections, 1, '仅明确支持推送的响应触发连接');
+  assert.equal(controller.playbackStatus.value.online, false, '使用补发请求中的合并状态');
+  assert.match(queuePage, /classroom_status:\s*ClassroomPlaybackStatus/);
+  assert.doesNotMatch(queuePage, /api<ClassroomPlaybackStatus>\([^\n]*\/status/);
 });
 
 test('历史重复播报慢请求期间只发送一次，失败后恢复重试', async () => {
@@ -296,7 +334,7 @@ test('停留时间超出范围、含小数或为空时拒绝发送', async () =>
 test('停留时间控件提交期间禁用，确认窗展示当前值和范围说明', () => {
   const component = readFileSync(new URL('../src/pages/CallPage.vue', import.meta.url), 'utf8');
   assert.match(component, /v-model\.number="dismissDelaySec"/);
-  assert.match(component, /:disabled="submitting"\s+class="field dismiss-delay-input"\s+max="300"\s+min="0"\s+step="1"/);
+  assert.match(component, /:disabled="submitting"\s+class="delay-input"\s+max="300"\s+min="0"\s+step="1"/);
   assert.equal((component.match(/<span>\{\{ dismissDelaySec \}\} 秒<\/span>/g) ?? []).length, 2);
-  assert.match(component, /播完所有语音遍数和间隔/);
+  assert.match(component, /语音播完后开始计时/);
 });

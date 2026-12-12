@@ -1,183 +1,163 @@
 <script lang="ts" setup>
-import {onBeforeUnmount, onMounted, ref, watch} from 'vue';
+import {DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogClose} from 'reka-ui';
+import {X} from '@lucide/vue';
 
 const props = withDefaults(defineProps<{
   modelValue: boolean;
   title?: string;
-  /** 请求处理中禁止关闭，避免重开弹窗后重复提交。 */
   busy?: boolean;
-  /** 底部是否固定(行动按钮区) */
   footer?: boolean;
 }>(), {title: '', footer: true, busy: false});
+const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>();
 
-const emit = defineEmits<{
-  (e: 'update:modelValue', v: boolean): void;
-}>();
-
-const show = ref(props.modelValue);
-
-watch(() => props.modelValue, (v) => {
-  show.value = v;
-});
-watch(show, (v) => emit('update:modelValue', v));
-
-function close() {
-  if (props.busy) return;
-  show.value = false;
+function updateOpen(open: boolean) {
+  if (!open && props.busy) return;
+  emit('update:modelValue', open);
 }
-
-function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape') close();
-}
-
-onMounted(() => window.addEventListener('keydown', onKeydown));
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 </script>
 
 <template>
-  <Teleport to="body">
-    <Transition name="modal">
-      <div v-if="show" class="modal-scrim" @click.self="close">
-        <div aria-modal="true" :aria-busy="busy" class="modal-sheet" role="dialog">
-          <div class="modal-grabber"/>
-          <div class="modal-header">
-            <h2 v-if="title" class="modal-title">{{ title }}</h2>
-            <button :disabled="busy" aria-label="关闭" class="modal-close" @click="close">
-              <i class="fa-solid fa-xmark"/>
-            </button>
-          </div>
-          <div class="modal-body">
-            <slot/>
-          </div>
-          <div v-if="footer" class="modal-footer">
-            <slot name="footer"/>
-          </div>
+  <DialogRoot :open="modelValue" @update:open="updateOpen">
+    <DialogPortal>
+      <DialogOverlay class="modal-scrim" />
+      <DialogContent
+        class="modal-sheet"
+        :aria-busy="busy"
+        :aria-describedby="undefined"
+        @escape-key-down="busy && $event.preventDefault()"
+        @interact-outside="busy && $event.preventDefault()">
+        <div class="modal-header">
+          <DialogTitle class="modal-title">{{ title }}</DialogTitle>
+          <DialogClose class="modal-close" aria-label="关闭" :disabled="busy"><X :size="18" /></DialogClose>
         </div>
-      </div>
-    </Transition>
-  </Teleport>
+        <div class="modal-body"><slot /></div>
+        <div v-if="footer" class="modal-footer"><slot name="footer" /></div>
+      </DialogContent>
+    </DialogPortal>
+  </DialogRoot>
 </template>
 
 <style scoped>
 .modal-scrim {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.4);
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  background: rgb(12 23 42 / 34%);
   z-index: 1000;
+  animation: dim 160ms ease-out;
 }
-
 .modal-sheet {
-  width: 100%;
-  max-width: 480px;
-  max-height: 85vh;
-  overflow: auto;
-  background: #fff;
-  border-radius: 20px 20px 0 0;
-  padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
+  position: fixed;
+  z-index: 1001;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(30rem, 100% - 2rem);
+  max-height: min(90dvh, 56rem);
   display: flex;
   flex-direction: column;
-  box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.12);
+  overflow: auto;
+  border-radius: 24px;
+  background: white;
+  box-shadow: var(--shadow-sheet);
+  outline: none;
+  animation: appear 210ms var(--spring-damped);
 }
-
-.modal-grabber {
-  width: 36px;
-  height: 5px;
-  border-radius: 3px;
-  background: var(--gray-3);
-  margin: 0 auto 8px;
-}
-
-.modal-header {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 44px;
-}
-
-.modal-title {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.modal-close {
-  flex-shrink: 0;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--fill);
-  color: var(--text-secondary);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.modal-close:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.modal-body {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  padding: 4px 0 12px;
-}
-
+.modal-header,
 .modal-footer {
   display: flex;
+  align-items: center;
   gap: 12px;
-  padding-top: 8px;
+  flex: none;
+  padding: 1.25rem 1.5rem;
 }
-
-.modal-footer > * {
+.modal-header {
+  justify-content: space-between;
+}
+.modal-title {
+  font-size: 1.2rem;
+  line-height: 1.35;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+.modal-close {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  color: var(--text-secondary);
+  background: var(--fill);
+}
+.modal-close:disabled {
+  opacity: 0.45;
+}
+.modal-body {
+  padding: 0 1.5rem 1rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.modal-footer {
+  padding-top: 0.5rem;
+}
+.modal-footer :deep(.btn) {
   flex: 1;
+  padding-inline: 0.5rem;
 }
-
-/* spring 动效:从底部滑入 */
-.modal-enter-active {
-  transition: opacity 240ms var(--spring-damped);
+.modal-sheet[data-state='closed'],
+.modal-scrim[data-state='closed'] {
+  animation-direction: reverse;
+  animation-duration: 140ms;
+  animation-name: dim-out;
 }
-
-.modal-enter-active .modal-sheet {
-  transition: transform 360ms var(--spring);
-}
-
-.modal-leave-active {
-  transition: opacity 200ms ease;
-}
-
-.modal-leave-active .modal-sheet {
-  transition: transform 240ms var(--spring-damped);
-}
-
-.modal-enter-from, .modal-leave-to {
-  opacity: 0;
-}
-
-.modal-enter-from .modal-sheet {
-  transform: translateY(100%);
-}
-
-.modal-leave-to .modal-sheet {
-  transform: translateY(100%);
-}
-
-@media (min-width: 520px) {
-  .modal-scrim {
-    align-items: center;
+@keyframes dim {
+  from {
+    opacity: 0;
   }
-
+}
+@keyframes dim-out {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.975);
+  }
+}
+@media (max-width: 540px) {
   .modal-sheet {
-    border-radius: 20px;
+    inset: auto 0 0;
+    width: 100%;
+    transform: none;
+    border-radius: 24px 24px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    animation-name: sheet-in;
   }
-
-  .modal-enter-from .modal-sheet, .modal-leave-to .modal-sheet {
-    transform: translateY(20px) scale(0.98);
+  .modal-sheet[data-state='closed'] {
+    animation-name: sheet-out;
+  }
+  .modal-close {
+    width: 44px;
+    height: 44px;
+  }
+  @keyframes sheet-in {
+    from {
+      transform: translateY(100%);
+    }
+  }
+  @keyframes sheet-out {
+    from {
+      transform: translateY(100%);
+    }
+    to {
+      transform: translateY(0);
+    }
   }
 }
 </style>

@@ -1,3 +1,4 @@
+import {listTeacherDevices} from './admin.js';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync, type SQLInputValue} from 'node:sqlite';
@@ -166,4 +167,37 @@ test('教师会话长期有效，主动退出后立即失效', async (t) => {
     assert.equal((await app.request('/api/auth/me', {headers: auth})).status, 200);
     assert.equal((await app.request('/api/auth/session', {method: 'DELETE', headers: auth})).status, 200);
     assert.equal((await app.request('/api/auth/me', {headers: auth})).status, 401);
+});
+
+test('教师最近使用时间五分钟内不反复写入，时间较旧时节流更新', async (t) => {
+    const {db, app} = setup(t);
+    addCode(db, 'last-used-throttle');
+    const result = await (await bind(app, 'last-used-throttle')).json() as {teacher_token: string};
+    const token = result.teacher_token;
+    const oldTimestamp = new Date(Date.now() - 60_000).toISOString();
+    db.prepare('UPDATE teacher_tokens SET last_used_at = ? WHERE token = ?').run(oldTimestamp, token);
+    const auth = {Authorization: `Bearer ${token}`};
+    assert.equal((await app.request('/api/auth/me', {headers: auth})).status, 200);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(db.prepare('SELECT last_used_at FROM teacher_tokens WHERE token = ?').get(token)?.last_used_at, oldTimestamp,
+        '最近五分钟内保留原时间戳');
+
+    const expiredTimestamp = new Date(Date.now() - 6 * 60_000).toISOString();
+    db.prepare('UPDATE teacher_tokens SET last_used_at = ? WHERE token = ?').run(expiredTimestamp, token);
+    assert.equal((await app.request('/api/auth/me', {headers: auth})).status, 200);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const updated = db.prepare('SELECT last_used_at FROM teacher_tokens WHERE token = ?').get(token)?.last_used_at;
+    assert.notEqual(updated, expiredTimestamp, '超过五分钟后刷新最近使用时间');
+
+});
+
+test('管理端设备列表返回绑定时间和 UA，不返回完整教师凭据', async t => {
+    const {db} = setup(t);
+    db.prepare('INSERT INTO teacher_tokens (teacher_id, token, device_info) VALUES (?, ?, ?)')
+        .run(teacherId, '12345678-private', 'Test Browser');
+    const [device] = await listTeacherDevices(teacherId);
+    assert.equal(device.device_info, 'Test Browser');
+    assert.ok(device.created_at);
+    assert.equal(device.token_prefix, '12345678');
+    assert.equal('token' in device, false);
 });

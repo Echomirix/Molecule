@@ -1,15 +1,16 @@
 <script lang="ts" setup>
+import {CircleCheck, CircleAlert, Info} from '@lucide/vue';
 import {toastState} from '../lib/toast';
 </script>
 
 <template>
   <Teleport to="body">
-    <div class="toast-stack">
+    <div class="toast-stack" role="status" aria-live="polite">
       <TransitionGroup name="toast">
         <div v-for="t in toastState.items" :key="t.id" :class="`toast-${t.type}`" class="toast">
-          <i v-if="t.type === 'success'" class="fa-solid fa-circle-check"/>
-          <i v-else-if="t.type === 'error'" class="fa-solid fa-circle-exclamation"/>
-          <i v-else class="fa-solid fa-circle-info"/>
+          <component
+            :is="t.type === 'success' ? CircleCheck : t.type === 'error' ? CircleAlert : Info"
+            :size="19" />
           <span>{{ t.text }}</span>
         </div>
       </TransitionGroup>
@@ -43,23 +44,28 @@ import {toastState} from '../lib/toast';
   font-size: 15px;
   font-weight: 500;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+  width: max-content;
+  overflow-wrap: anywhere;
   max-width: 86vw;
 }
 
-.toast-success i {
+.toast-success svg {
   color: var(--green);
 }
 
-.toast-error i {
+.toast-error svg {
   color: var(--red);
 }
 
-.toast-info i {
+.toast-info svg {
   color: var(--blue);
 }
 
-.toast-enter-active, .toast-leave-active {
-  transition: all 300ms var(--spring);
+.toast-enter-active,
+.toast-leave-active {
+  transition:
+    transform 220ms var(--spring-damped),
+    opacity 160ms ease;
 }
 
 .toast-enter-from {

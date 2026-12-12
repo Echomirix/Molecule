@@ -25,7 +25,8 @@ function onlineThreshold(): Date {
 export async function touchClassroom(classid: string): Promise<void> {
     await pool.query(`UPDATE classrooms
                       SET last_seen_at = $2
-                      WHERE classid = $1`, [classid, new Date()]);
+                      WHERE classid = $1 AND (last_seen_at IS NULL OR last_seen_at <= $3)`,
+        [classid, new Date(), new Date(Date.now() - 20_000)]);
 }
 
 /** 单个教室是否在线 */
@@ -39,16 +40,4 @@ export async function isOnline(classid: string): Promise<boolean> {
         [classid, onlineThreshold()],
     );
     return rows.length > 0;
-}
-
-/** 全部在线教室:列表接口一次查完,避免逐条 isOnline 造成的 N+1 */
-export async function listOnlineClassids(): Promise<Set<string>> {
-    const {rows} = await pool.query(
-        `SELECT classid
-         FROM classrooms
-         WHERE last_seen_at IS NOT NULL
-           AND last_seen_at > $1`,
-        [onlineThreshold()],
-    );
-    return new Set<string>(rows.map((r) => String(r.classid)));
 }

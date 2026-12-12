@@ -175,14 +175,11 @@ public partial class MainWindow : Window
         if (_disposed || _sendingPlaybackStatus) return;
         var snapshot = App.Player.StatusSnapshot;
         var key = $"{snapshot.Phase}|{snapshot.Reason}|{snapshot.QueueCount}|{snapshot.ClassIslandConnected}";
-        var idlePolling = App.Settings.EdgeMode && App.Settings.PollOnlyWhenBreaking &&
-                          App.Ipc.CanJudgeDismiss && App.Player.Phase == PlayerPhase.InClass;
-        var intervalSeconds = idlePolling ? App.Settings.IdlePollIntervalSafe
-            : App.Settings.EdgeMode ? App.Settings.PollIntervalSafe : 30;
         var changed = key != _lastStatusKey;
         var elapsed = DateTime.UtcNow - _lastStatusAttemptUtc;
         if (elapsed < TimeSpan.FromSeconds(2)) return;
-        if (!changed && (intervalSeconds == 0 || elapsed < TimeSpan.FromSeconds(intervalSeconds))) return;
+        if (!changed && !App.Settings.EdgeMode &&
+            elapsed < TimeSpan.FromSeconds(30)) return;
 
         _lastStatusKey = key;
         _lastStatusAttemptUtc = DateTime.UtcNow;

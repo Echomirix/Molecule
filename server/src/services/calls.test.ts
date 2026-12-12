@@ -331,3 +331,90 @@ test('轮询请求在 cron 未运行时触发过期并返回停播 id', async (t
     assert.deepEqual(body.cancelled, [call.id]);
     assert.equal(db.prepare('SELECT status FROM calls WHERE id = ?').get(call.id)?.status, 'expired');
 });
+
+test('同步和待机保活合并稳定状态，变更立即写入，慢轮询仍续期', async t => {
+    const {db} = setup(t);
+    const app = createApp();
+    const snapshot = {phase: 'in_class', reason: 'on_class', queue_count: 0,
+        buffer_seconds: 0, classisland_connected: true};
+    const poll = (route: string, seconds = 30, value: unknown = snapshot) => app.request(
+        '/api/player/' + route + '?' + new URLSearchParams({
+            classid, interval_sec: String(seconds), snapshot: JSON.stringify(value),
+        }),
+    );
+    const changes = () => Number(db.prepare('SELECT total_changes() n').get()!.n);
+    db.prepare("UPDATE classrooms SET name='演示班'").run();
+    const start = changes();
+    assert.equal((await poll('sync')).status, 200);
+    assert.equal((await poll('ping')).status, 200);
+    assert.equal((await poll('sync')).status, 200);
+    assert.equal(changes() - start, 1);
+    assert.equal((await poll('ping', 30, { ...snapshot, phase: 'bad' })).status, 400);
+    assert.equal(changes() - start, 1);
+    const changed = {...snapshot, queue_count: 2};
+    await poll('sync', 30, changed);
+    assert.equal(changes() - start, 2);
+    const status = await getClassroomStatus(classid);
+    assert.equal(status.name, '演示班');
+    assert.deepEqual(status.player_status, changed);
+    assert.equal(status.online, true);
+    db.prepare('UPDATE classrooms SET last_seen_at = ?, player_status_at = ?')
+        .run(...Array(2).fill(new Date(Date.now() - 60_000).toISOString()));
+    const before = changes();
+    await poll('sync', 30, changed);
+    await poll('ping', 60, changed);
+    assert.equal(changes() - before, 2);
+    assert.deepEqual((await getClassroomStatus(classid)).player_status, changed);
+});
+
+test('未上报状态的同步保留已有快照，空教室首次同步自动登记', async t => {
+    const {db} = setup(t);
+    db.prepare('DELETE FROM classrooms').run();
+    const app = createApp();
+    const url = '/api/player/sync?classid=' + classid;
+    assert.equal((await app.request(url)).status, 200);
+    assert.equal((await getClassroomStatus(classid)).online, true);
+    db.prepare('UPDATE classrooms SET player_status = ?').run('{"phase":"breaking"}');
+    await app.request(url);
+    assert.deepEqual((await getClassroomStatus(classid)).player_status, {phase: 'breaking'});
+});
+
+test('队列同时返回授权教室的状态，撤销授权后不再返回任一数据', async t => {
+    const {db} = setup(t);
+    db.prepare('INSERT INTO teachers (id, name) VALUES (?, ?)').run(teacherId, '张老师');
+    db.prepare('INSERT INTO teacher_tokens (teacher_id, token) VALUES (?, ?)').run(teacherId, 'queue-token');
+    db.prepare('INSERT INTO teacher_classroom (teacher_id, classroom_id) VALUES (?, ?)').run(teacherId, classid);
+    db.prepare('UPDATE classrooms SET last_seen_at = ?').run(new Date().toISOString());
+    const call = await createCall(entry);
+    const app = createApp();
+    const read = () => app.request('/api/calls/queue?classid=' + classid, {
+        headers: {Authorization: 'Bearer queue-token'},
+    });
+    const result = await read();
+    assert.equal(result.status, 200);
+    const {items, classroom_status, websocket} = await result.json();
+    assert.equal(websocket, true);
+    setBroadcaster(null);
+    assert.equal((await (await read()).json()).websocket, false);
+    assert.equal(items[0].id, call.id);
+    assert.equal(classroom_status.classid, classid);
+    assert.equal(classroom_status.online, true);
+    db.prepare('DELETE FROM teacher_classroom').run();
+    assert.equal((await read()).status, 403);
+});
+
+test('D1 诊断按语句记录读写行数，默认关闭且不输出参数和查询内容', async t => {
+    const logs: unknown[][] = [];
+    t.mock.method(console, 'log', (...args: unknown[]) => logs.push(args));
+    const result = {meta: {rows_read: 5, rows_written: 1}};
+    const db = {
+        prepare: () => ({bind() { return this; }, async all() { return result; }}),
+        async batch() { return [result, result]; },
+    };
+    await new D1Driver(db).query('SELECT 1');
+    assert.equal(logs.length, 0);
+    const driver = new D1Driver(db, 'request');
+    await driver.query('SELECT $1', ['private']);
+    await driver.batch([{sql: 'SELECT 1'}, {sql: 'SELECT 2'}]);
+    assert.deepEqual(logs, Array(3).fill(['[D1]', {source: 'request', rows_read: 5, rows_written: 1}]));
+});
